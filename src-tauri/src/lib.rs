@@ -1,0 +1,36 @@
+mod commands;
+mod storage;
+
+// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
+#[tauri::command]
+fn greet(name: &str) -> String {
+    format!("Hello, {}! You've been greeted from Rust!", name)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .manage(commands::client::S3ClientState::new())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_shell::init())
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            commands::auth::save_credentials,
+            commands::auth::load_credentials,
+            commands::auth::delete_credentials,
+            commands::client::init_s3_client,
+            commands::buckets::list_buckets,
+            commands::objects::list_objects,
+            commands::transfer::upload_file,
+            commands::transfer::download_file,
+            commands::transfer::create_folder,
+            commands::transfer::delete_objects,
+            commands::rename::rename_object,
+            commands::presigned::generate_presigned_url,
+            commands::search::search_objects
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

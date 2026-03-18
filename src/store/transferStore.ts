@@ -1,0 +1,88 @@
+import { create } from 'zustand';
+
+export interface TransferItem {
+  id: string;
+  fileName: string;
+  type: 'upload' | 'download';
+  status: 'pending' | 'in_progress' | 'completed' | 'failed';
+  loaded: number;
+  total: number;
+  error?: string;
+  timestamp: number;
+}
+
+interface TransferState {
+  transfers: Record<string, TransferItem>;
+  isQueueOpen: boolean;
+
+  addTransfer: (transfer: Omit<TransferItem, 'id' | 'timestamp' | 'loaded' | 'status'>) => string;
+  updateTransfer: (id: string, updates: Partial<TransferItem>) => void;
+  removeTransfer: (id: string) => void;
+  clearCompleted: () => void;
+  toggleQueue: () => void;
+  setQueueOpen: (isOpen: boolean) => void;
+}
+
+export const useTransferStore = create<TransferState>((set) => ({
+  transfers: {},
+  isQueueOpen: false,
+
+  addTransfer: (transfer) => {
+    const id = crypto.randomUUID();
+    const newItem: TransferItem = {
+      ...transfer,
+      id,
+      timestamp: Date.now(),
+      loaded: 0,
+      status: 'pending',
+    };
+
+    set((state) => ({
+      transfers: {
+        ...state.transfers,
+        [id]: newItem
+      },
+      isQueueOpen: true // Auto-open queue when adding items
+    }));
+
+    return id;
+  },
+
+  updateTransfer: (id, updates) => {
+    set((state) => {
+      const item = state.transfers[id];
+      if (!item) return state;
+
+      return {
+        transfers: {
+          ...state.transfers,
+          [id]: { ...item, ...updates }
+        }
+      };
+    });
+  },
+
+  removeTransfer: (id) => {
+    set((state) => {
+      const newTransfers = { ...state.transfers };
+      delete newTransfers[id];
+      return { transfers: newTransfers };
+    });
+  },
+
+  clearCompleted: () => {
+    set((state) => {
+      const newTransfers = { ...state.transfers };
+      Object.keys(newTransfers).forEach(id => {
+        if (newTransfers[id].status === 'completed' || newTransfers[id].status === 'failed') {
+          delete newTransfers[id];
+        }
+      });
+      return { transfers: newTransfers };
+    });
+  },
+
+  toggleQueue: () => set((state) => ({ isQueueOpen: !state.isQueueOpen })),
+
+  setQueueOpen: (isQueueOpen) => set({ isQueueOpen }),
+}));
