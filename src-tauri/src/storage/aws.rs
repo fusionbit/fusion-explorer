@@ -278,4 +278,57 @@ impl StorageClient for AwsStorage {
 
         Ok(presigned_request.uri().to_string())
     }
+
+    async fn list_objects_recursive(&self, bucket: &str, prefix: &str) -> Result<Vec<String>, String> {
+        let mut keys = Vec::new();
+        let mut continuation_token: Option<String> = None;
+
+        loop {
+            let mut builder = self.client
+                .list_objects_v2()
+                .bucket(bucket)
+                .prefix(prefix);
+
+            if let Some(token) = &continuation_token {
+                builder = builder.continuation_token(token);
+            }
+
+            let resp = builder
+                .send()
+                .await
+                .map_err(|e| format!("Failed to list objects: {}", e))?;
+
+            for obj in resp.contents() {
+                if let Some(k) = obj.key() {
+                    if !k.ends_with('/') {
+                        keys.push(k.to_string());
+                    }
+                }
+            }
+
+            if resp.is_truncated().unwrap_or(false) {
+                continuation_token = resp.next_continuation_token().map(|t| t.to_string());
+            } else {
+                break;
+            }
+        }
+
+        Ok(keys)
+    }
+
+    async fn get_object_bytes(&self, bucket: &str, key: &str) -> Result<Vec<u8>, String> {
+        let mut resp = self.client
+            .get_object()
+            .bucket(bucket)
+            .key(key)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to get object: {}", e))?;
+
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp.body.try_next().await.map_err(|e| format!("Failed to read stream: {}", e))? {
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
+    }
 }

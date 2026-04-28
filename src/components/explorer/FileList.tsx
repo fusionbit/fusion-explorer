@@ -20,6 +20,7 @@ export function FileList() {
     isLoading,
     selectedObjects,
     toggleObjectSelection,
+    selectAllObjects,
     clearSelection,
     selectedBucket,
     setObjects,
@@ -59,6 +60,18 @@ export function FileList() {
     obj.key.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  const allSelected = filteredObjects.length > 0 && filteredObjects.every(o => selectedObjects.has(o.key));
+  const someSelected = filteredObjects.some(o => selectedObjects.has(o.key)) && !allSelected;
+
+  const handleSelectAll = (e: React.ChangeEvent<HTMLInputElement>) => {
+    e.stopPropagation();
+    if (e.target.checked) {
+      selectAllObjects();
+    } else {
+      clearSelection();
+    }
+  };
+
   if (isLoading && objects.length === 0) {
     return (
       <div className="flex-1 flex items-center justify-center text-sm text-gray-500">
@@ -89,6 +102,16 @@ export function FileList() {
         <table className="min-w-full divide-y divide-gray-200">
           <thead className="bg-gray-50 sticky top-0 z-10">
             <tr>
+              <th scope="col" className="w-10 px-4 py-3">
+                <input
+                  type="checkbox"
+                  checked={allSelected}
+                  ref={el => { if (el) el.indeterminate = someSelected; }}
+                  onChange={handleSelectAll}
+                  onClick={e => e.stopPropagation()}
+                  className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer accent-blue-600"
+                />
+              </th>
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Name</th>
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-32">Size</th>
               <th scope="col" className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-48">Type</th>
@@ -112,6 +135,16 @@ export function FileList() {
                     handleDoubleClick(obj);
                   }}
                 >
+                  <td className="w-10 px-4 py-2" onClick={e => e.stopPropagation()}>
+                    <input
+                      type="checkbox"
+                      checked={selectedObjects.has(obj.key)}
+                      onChange={() => {
+                        toggleObjectSelection(obj.key, true);
+                      }}
+                      className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer accent-blue-600"
+                    />
+                  </td>
                   <td className="px-6 py-2 whitespace-nowrap">
                     <div className="flex items-center gap-3 text-sm text-gray-900">
                       {obj.is_folder ? (

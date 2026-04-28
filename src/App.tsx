@@ -13,7 +13,8 @@ import { FileList } from "./components/explorer/FileList";
 import { FileGrid } from "./components/explorer/FileGrid";
 import { ExplorerActions } from "./components/explorer/ExplorerActions";
 import { TransferQueue } from "./components/transfer/TransferQueue";
-import { Database, UploadCloud } from "lucide-react";
+import { DownloadProgressPanel } from "./components/transfer/DownloadProgressPanel";
+import { Database, UploadCloud, ArrowUpDown, LogOut } from "lucide-react";
 import "./App.css";
 
 function AppContent() {
@@ -62,36 +63,58 @@ function AppContent() {
 
   return (
     <div className="flex-1 flex flex-col h-screen overflow-hidden">
-      <header className="bg-white border-b h-12 flex items-center px-4 shrink-0 shadow-sm z-10 justify-between">
-        <h1 className="font-semibold text-lg text-gray-800 flex items-center gap-2">
-          <Database className="w-5 h-5 text-blue-600" />
-          Fusion Explorer
-        </h1>
+      <header className="bg-white border-b shrink-0 shadow-sm z-10">
+        <div className="h-14 flex items-center px-5 justify-between">
+          {/* Brand */}
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-sm">
+              <Database className="w-4 h-4 text-white" />
+            </div>
+            <div className="leading-tight">
+              <span className="font-bold text-base text-gray-900 tracking-tight">Fusion Explorer</span>
+            </div>
+          </div>
 
-        <div className="flex items-center gap-4">
-          <button
-            onClick={toggleQueue}
-            className="text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors relative"
-          >
-            Transfers
-            {activeTransfersCount > 0 && (
-              <span className="absolute -top-2 -right-3 bg-blue-500 text-white text-[10px] w-4 h-4 flex items-center justify-center rounded-full">
-                {activeTransfersCount}
+          {/* Right controls */}
+          <div className="flex items-center gap-2">
+            {/* Transfers button */}
+            <button
+              onClick={toggleQueue}
+              className="relative flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 transition-colors"
+            >
+              <ArrowUpDown className="w-4 h-4" />
+              Transfers
+              {activeTransfersCount > 0 && (
+                <span className="absolute -top-1 -right-1 bg-blue-500 text-white text-[10px] min-w-[16px] h-4 px-0.5 flex items-center justify-center rounded-full font-semibold">
+                  {activeTransfersCount}
+                </span>
+              )}
+            </button>
+
+            <div className="h-5 w-px bg-gray-200 mx-1" />
+
+            {/* Profile avatar */}
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
+                <span className="text-xs font-semibold text-blue-700 uppercase">
+                  {(useCredentialStore.getState().activeProfile ?? "?").slice(0, 2)}
+                </span>
+              </div>
+              <span className="text-sm font-medium text-gray-700 hidden sm:inline-block max-w-[120px] truncate">
+                {useCredentialStore.getState().activeProfile}
               </span>
-            )}
-          </button>
+            </div>
 
-          <div className="h-4 w-px bg-gray-300" />
-
-          <span className="text-sm text-gray-500 hidden sm:inline-block">
-            {useCredentialStore.getState().activeProfile}
-          </span>
-          <button
-            onClick={() => useCredentialStore.getState().logout()}
-            className="text-sm font-medium text-gray-500 hover:text-red-600 transition-colors"
-          >
-            Logout
-          </button>
+            {/* Logout */}
+            <button
+              onClick={() => useCredentialStore.getState().logout()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-500 hover:bg-red-50 hover:text-red-600 transition-colors"
+              title="Logout"
+            >
+              <LogOut className="w-4 h-4" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
+          </div>
         </div>
       </header>
 
@@ -118,6 +141,7 @@ function AppContent() {
             )}
 
             <TransferQueue />
+            <DownloadProgressPanel />
 
             {isDragging && (
               <div className="absolute inset-0 z-50 bg-blue-50/90 flex flex-col items-center justify-center border-4 border-dashed border-blue-400 m-4 rounded-xl">

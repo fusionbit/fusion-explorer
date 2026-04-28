@@ -11,6 +11,7 @@ fn greet(name: &str) -> String {
 pub fn run() {
     tauri::Builder::default()
         .manage(commands::client::S3ClientState::new())
+        .manage(commands::transfer::DownloadCancelFlag::new())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
@@ -27,6 +28,8 @@ pub fn run() {
             commands::transfer::download_file,
             commands::transfer::create_folder,
             commands::transfer::delete_objects,
+            commands::transfer::cancel_download,
+            commands::transfer::download_files_as_zip,
             commands::rename::rename_object,
             commands::presigned::generate_presigned_url,
             commands::search::search_objects

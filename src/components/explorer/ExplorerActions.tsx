@@ -1,9 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { useExplorerStore } from "../../store/explorerStore";
+import { useDownloadProgressStore } from "../../store/downloadProgressStore";
 import { Button } from "../ui/button";
-import { Upload, Download, Trash2, FolderPlus } from "lucide-react";
-import { useState } from "react";
+import { Upload, Download, Trash2, FolderPlus, X, Search } from "lucide-react";
+import { Input } from "../ui/input";
+import { useState, useEffect } from "react";
 import { CreateFolderDialog } from "../dialogs/CreateFolderDialog";
 
 export function ExplorerActions() {
@@ -14,10 +16,19 @@ export function ExplorerActions() {
     objects,
     setIsLoading,
     setError,
-    clearSelection
+    clearSelection,
+    searchQuery,
+    setSearchQuery,
   } = useExplorerStore();
 
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4000);
+    return () => clearTimeout(t);
+  }, [toast]);
 
   const handleRefresh = async () => {
     if (!selectedBucket) return;
@@ -66,36 +77,48 @@ export function ExplorerActions() {
     if (!selectedBucket || selectedObjects.size === 0) return;
 
     try {
-      const selectedObj = Array.from(selectedObjects)[0];
-      const isFolder = objects.find(o => o.key === selectedObj)?.is_folder;
-      
-      if (isFolder) {
-        setError("Folder download is not supported yet.");
-        return;
+      const allItems = Array.from(selectedObjects);
+      const isSingleFile =
+        allItems.length === 1 &&
+        !objects.find(o => o.key === allItems[0])?.is_folder;
+
+      if (isSingleFile) {
+        const selectedObj = allItems[0];
+        const defaultName = selectedObj.split('/').pop() || selectedObj;
+        const savePath = await save({ defaultPath: defaultName });
+
+        if (!savePath) return;
+
+        setIsLoading(true);
+        await invoke('download_file', {
+          bucket: selectedBucket,
+          key: currentPrefix + selectedObj,
+          downloadPath: savePath,
+        });
+      } else {
+        const zipSavePath = await save({
+          defaultPath: 'download.zip',
+          filters: [{ name: 'ZIP Archive', extensions: ['zip'] }],
+        });
+
+        if (!zipSavePath) return;
+
+        useDownloadProgressStore.getState().startDownload();
+        setIsLoading(true);
+        await invoke('download_files_as_zip', {
+          bucket: selectedBucket,
+          keys: allItems.map(obj => currentPrefix + obj),
+          zipPath: zipSavePath,
+          basePrefix: currentPrefix,
+        });
       }
-
-      if (selectedObjects.size > 1) {
-        // Multi-file download logic would go here (e.g. prompt for directory)
-        setError("Multi-file download requires choosing a directory, coming soon.");
-        return;
-      }
-
-      const defaultName = selectedObj.split('/').pop() || selectedObj;
-      const savePath = await save({
-        defaultPath: defaultName,
-      });
-
-      if (!savePath) return;
-
-      setIsLoading(true);
-      await invoke('download_file', {
-        bucket: selectedBucket,
-        key: currentPrefix + selectedObj,
-        downloadPath: savePath
-      });
 
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg !== "cancelled") {
+        useDownloadProgressStore.getState().dismiss();
+        setToast(msg);
+      }
     } finally {
       setIsLoading(false);
       clearSelection();
@@ -132,7 +155,15 @@ export function ExplorerActions() {
 
   return (
     <>
-      <div className="h-12 border-b bg-white flex items-center px-4 gap-2 shrink-0">
+      {toast && (
+        <div className="mx-4 mt-2 px-4 py-2 bg-amber-50 border border-amber-200 rounded-md text-sm text-amber-800 flex items-center justify-between gap-2 shrink-0">
+          <span>{toast}</span>
+          <button onClick={() => setToast(null)} className="shrink-0 hover:text-amber-900">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+      <div className="h-12 border-b bg-white flex items-center px-4 gap-2 shrink-0 justify-between">
         <Button 
           variant="outline" 
           size="sm" 
@@ -174,6 +205,18 @@ export function ExplorerActions() {
           <Trash2 className="h-4 w-4" />
           Delete
         </Button>
+
+        {/* Search — right corner */}
+        <div className="ml-auto relative">
+          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-gray-400 pointer-events-none" />
+          <Input
+            type="text"
+            placeholder="Search…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-8 w-48 pl-8 text-sm bg-gray-100 border-transparent focus:bg-white focus:border-blue-300 rounded-lg transition-colors"
+          />
+        </div>
       </div>
 
       <CreateFolderDialog 

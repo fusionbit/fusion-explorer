@@ -44,6 +44,7 @@ interface ExplorerState {
   clearSelection: () => void;
 
   navigateUp: () => void;
+  resetSession: () => void;
 }
 
 export const useExplorerStore = create<ExplorerState>()(
@@ -111,6 +112,17 @@ export const useExplorerStore = create<ExplorerState>()(
       clearSelection: () => {
         set({ selectedObjects: new Set() });
       },
+
+      resetSession: () => set({
+        buckets: [],
+        selectedBucket: null,
+        currentPrefix: '',
+        objects: [],
+        selectedObjects: new Set(),
+        searchQuery: '',
+        error: null,
+        isLoading: false,
+      }),
 
       navigateUp: () => {
         const { currentPrefix } = get();

@@ -29,6 +29,8 @@ export function FileGrid() {
     loadPreviews
   } = useExplorerStore();
 
+  const hasSelection = selectedObjects.size > 0;
+
   const handleRefresh = async () => {
     if (!selectedBucket) return;
     try {
@@ -97,7 +99,7 @@ export function FileGrid() {
           <ObjectContextMenu key={obj.key} object={obj} onRefresh={handleRefresh}>
             <div
               className={cn(
-                "flex flex-col items-center justify-center p-4 rounded-lg cursor-default group border transition-colors",
+                "relative flex flex-col items-center justify-center p-4 rounded-lg cursor-default group border transition-colors",
                 selectedObjects.has(obj.key)
                   ? "bg-blue-100 border-blue-300"
                   : "border-transparent hover:bg-blue-50 hover:border-blue-100"
@@ -111,6 +113,20 @@ export function FileGrid() {
                 handleDoubleClick(obj);
               }}
             >
+              <div
+                className={cn(
+                  "absolute top-2 left-2 z-10 transition-opacity",
+                  selectedObjects.has(obj.key) || hasSelection ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+                )}
+                onClick={e => e.stopPropagation()}
+              >
+                <input
+                  type="checkbox"
+                  checked={selectedObjects.has(obj.key)}
+                  onChange={() => toggleObjectSelection(obj.key, true)}
+                  className="w-4 h-4 rounded border-gray-300 text-blue-600 cursor-pointer accent-blue-600"
+                />
+              </div>
               <div className="w-16 h-16 flex items-center justify-center mb-3 overflow-hidden rounded">
                 {obj.is_folder ? (
                   <Folder className="w-14 h-14 text-blue-500 fill-blue-100" />

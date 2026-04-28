@@ -436,4 +436,76 @@ impl StorageClient for GcpStorage {
 
         Ok(url)
     }
+
+    async fn list_objects_recursive(&self, bucket: &str, prefix: &str) -> Result<Vec<String>, String> {
+        let token = self.get_token().await?;
+        let mut keys = Vec::new();
+        let mut page_token: Option<String> = None;
+
+        loop {
+            let mut url = format!(
+                "https://storage.googleapis.com/storage/v1/b/{}/o?prefix={}",
+                bucket,
+                utf8_percent_encode(prefix, NON_ALPHANUMERIC)
+            );
+
+            if let Some(ref pt) = page_token {
+                url.push_str(&format!("&pageToken={}", utf8_percent_encode(pt, NON_ALPHANUMERIC)));
+            }
+
+            let resp = self.client
+                .get(&url)
+                .bearer_auth(&token)
+                .send()
+                .await
+                .map_err(|e| format!("Failed to list objects: {}", e))?;
+
+            let body: serde_json::Value = resp.json()
+                .await
+                .map_err(|e| format!("Failed to parse response: {}", e))?;
+
+            if let Some(items) = body["items"].as_array() {
+                for item in items {
+                    if let Some(name) = item["name"].as_str() {
+                        if !name.ends_with('/') {
+                            keys.push(name.to_string());
+                        }
+                    }
+                }
+            }
+
+            match body["nextPageToken"].as_str() {
+                Some(pt) => page_token = Some(pt.to_string()),
+                None => break,
+            }
+        }
+
+        Ok(keys)
+    }
+
+    async fn get_object_bytes(&self, bucket: &str, key: &str) -> Result<Vec<u8>, String> {
+        let url = format!(
+            "https://storage.googleapis.com/storage/v1/b/{}/o/{}?alt=media",
+            bucket,
+            utf8_percent_encode(key, NON_ALPHANUMERIC)
+        );
+
+        let token = self.get_token().await?;
+
+        let resp = self.client
+            .get(&url)
+            .bearer_auth(&token)
+            .send()
+            .await
+            .map_err(|e| format!("Failed to get object: {}", e))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Failed to get object: HTTP {}", resp.status()));
+        }
+
+        resp.bytes()
+            .await
+            .map(|b| b.to_vec())
+            .map_err(|e| format!("Failed to read object bytes: {}", e))
+    }
 }

@@ -1,6 +1,29 @@
-use tauri::{AppHandle, State};
+use std::io::Write;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
+use tauri::{AppHandle, Emitter, State};
+use zip::write::SimpleFileOptions;
 
 use super::client::S3ClientState;
+
+pub struct DownloadCancelFlag {
+    pub cancelled: Arc<AtomicBool>,
+}
+
+impl DownloadCancelFlag {
+    pub fn new() -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+        }
+    }
+}
+
+#[tauri::command]
+pub fn cancel_download(flag: State<'_, DownloadCancelFlag>) {
+    flag.cancelled.store(true, Ordering::SeqCst);
+}
 
 #[derive(Clone, serde::Serialize)]
 pub struct ProgressEvent {
@@ -87,4 +110,101 @@ pub async fn delete_objects(
     };
 
     client.delete_objects(&bucket, keys).await
+}
+
+#[tauri::command]
+pub async fn download_files_as_zip(
+    app: AppHandle,
+    state: State<'_, S3ClientState>,
+    cancel_flag: State<'_, DownloadCancelFlag>,
+    bucket: String,
+    keys: Vec<String>,
+    zip_path: String,
+    base_prefix: String,
+) -> Result<(), String> {
+    let client = {
+        let state_guard = state.client.lock().map_err(|e| e.to_string())?;
+        match &*state_guard {
+            Some(c) => c.clone(),
+            None => return Err("Storage client not initialized.".to_string()),
+        }
+    };
+
+    // Reset cancellation flag for this new download
+    cancel_flag.cancelled.store(false, Ordering::SeqCst);
+    let cancelled = Arc::clone(&cancel_flag.cancelled);
+
+    // Expand any folder keys into their recursive file contents.
+    // Each entry is (full_s3_key, zip_entry_path).
+    // zip_entry_path strips base_prefix so paths are relative inside the archive.
+    let mut file_entries: Vec<(String, String)> = Vec::new();
+
+    for key in &keys {
+        if cancelled.load(Ordering::SeqCst) {
+            return Err("cancelled".to_string());
+        }
+        if key.ends_with('/') {
+            let sub_keys = client.list_objects_recursive(&bucket, key).await?;
+            for sub_key in sub_keys {
+                let entry_name = sub_key
+                    .strip_prefix(&base_prefix)
+                    .unwrap_or(&sub_key)
+                    .to_string();
+                file_entries.push((sub_key, entry_name));
+            }
+        } else {
+            let entry_name = key
+                .strip_prefix(&base_prefix)
+                .unwrap_or_else(|| key.split('/').last().unwrap_or(key))
+                .to_string();
+            file_entries.push((key.clone(), entry_name));
+        }
+    }
+
+    if file_entries.is_empty() {
+        return Err("No files found to download.".to_string());
+    }
+
+    let zip_file = std::fs::File::create(&zip_path)
+        .map_err(|e| format!("Failed to create zip file: {}", e))?;
+    let mut zip_writer = zip::ZipWriter::new(zip_file);
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
+
+    let total = file_entries.len() as u64;
+
+    for (i, (s3_key, entry_name)) in file_entries.iter().enumerate() {
+        if cancelled.load(Ordering::SeqCst) {
+            drop(zip_writer);
+            let _ = std::fs::remove_file(&zip_path);
+            return Err("cancelled".to_string());
+        }
+
+        let _ = app.emit("download-progress", ProgressEvent {
+            file_name: entry_name.clone(),
+            loaded: i as u64,
+            total,
+        });
+
+        let bytes = client.get_object_bytes(&bucket, s3_key).await?;
+
+        zip_writer
+            .start_file(entry_name, options)
+            .map_err(|e| format!("Failed to start zip entry '{}': {}", entry_name, e))?;
+        zip_writer
+            .write_all(&bytes)
+            .map_err(|e| format!("Failed to write zip entry '{}': {}", entry_name, e))?;
+    }
+
+    zip_writer
+        .finish()
+        .map_err(|e| format!("Failed to finalize zip: {}", e))?;
+
+    let _ = app.emit("download-progress", ProgressEvent {
+        file_name: "archive.zip".to_string(),
+        loaded: total,
+        total,
+    });
+
+    Ok(())
 }
