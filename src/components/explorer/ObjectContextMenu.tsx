@@ -8,7 +8,7 @@ import {
 } from "../ui/context-menu";
 import { useExplorerStore, S3Object } from "../../store/explorerStore";
 import { invoke } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { save, confirm } from "@tauri-apps/plugin-dialog";
 import { Download, Trash2, Copy, Link as LinkIcon, Info, Edit, Eye } from "lucide-react";
 import { RenameDialog } from "../dialogs/RenameDialog";
 import { FilePreviewDialog } from "../dialogs/FilePreviewDialog";
@@ -66,7 +66,8 @@ export function ObjectContextMenu({ children, object, onRefresh }: ObjectContext
       ? Array.from(selectedObjects).map(key => currentPrefix + key)
       : [currentPrefix + object.key];
 
-    if (!window.confirm(`Are you sure you want to delete ${keysToDelete.length} item(s)?`)) {
+    const confirmed = await confirm(`Are you sure you want to delete ${keysToDelete.length} item(s)?`, { title: 'Fusion Explorer', kind: 'warning' });
+    if (!confirmed) {
       return;
     }
 

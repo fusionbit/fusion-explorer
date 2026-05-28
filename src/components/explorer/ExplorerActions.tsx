@@ -1,7 +1,8 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { open, save, confirm } from "@tauri-apps/plugin-dialog";
 import { useExplorerStore } from "../../store/explorerStore";
 import { useDownloadProgressStore } from "../../store/downloadProgressStore";
+import { useCredentialStore } from "../../store/credentialStore";
 import { Button } from "../ui/button";
 import { Upload, Download, Trash2, FolderPlus, X, Search } from "lucide-react";
 import { Input } from "../ui/input";
@@ -20,6 +21,7 @@ export function ExplorerActions() {
     searchQuery,
     setSearchQuery,
   } = useExplorerStore();
+  const { credentials } = useCredentialStore();
 
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -59,11 +61,14 @@ export function ExplorerActions() {
 
       const files = Array.isArray(selectedFiles) ? selectedFiles : [selectedFiles];
       
+      const region = credentials && 'region' in credentials ? credentials.region : 'us-east-1';
+      
       for (const file of files) {
         await invoke('upload_file', {
           bucket: selectedBucket,
           prefix: currentPrefix,
-          filePath: file
+          filePath: file,
+          region,
         });
       }
 
@@ -128,8 +133,8 @@ export function ExplorerActions() {
   const handleDelete = async () => {
     if (!selectedBucket || selectedObjects.size === 0) return;
 
-    // In a real app we'd use a confirmation dialog component here
-    if (!window.confirm(`Are you sure you want to delete ${selectedObjects.size} items?`)) {
+    const confirmed = await confirm(`Are you sure you want to delete ${selectedObjects.size} items?`, { title: 'Fusion Explorer', kind: 'warning' });
+    if (!confirmed) {
       return;
     }
 

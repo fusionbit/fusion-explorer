@@ -7,6 +7,9 @@ use tauri::{AppHandle, Emitter, State};
 use zip::write::SimpleFileOptions;
 
 use super::client::S3ClientState;
+use crate::commands::callback::{
+    execute_upload_callback, load_callback_config, S3ObjectInfo, CallbackResult
+};
 
 pub struct DownloadCancelFlag {
     pub cancelled: Arc<AtomicBool>,
@@ -39,7 +42,8 @@ pub async fn upload_file(
     bucket: String,
     prefix: String,
     file_path: String,
-) -> Result<(), String> {
+    region: Option<String>,
+) -> Result<CallbackResult, String> {
     let client = {
         let state_guard = state.client.lock().map_err(|e| e.to_string())?;
         match &*state_guard {
@@ -52,7 +56,32 @@ pub async fn upload_file(
     let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let object_key = format!("{}{}", prefix, file_name);
 
-    client.upload_file(&app, &bucket, &object_key, &file_path).await
+    let metadata = std::fs::metadata(&file_path)
+        .map_err(|e| format!("Failed to read file metadata: {}", e))?;
+    let file_size = metadata.len();
+    
+    let content_type = mime_guess::from_path(&file_path)
+        .first_or_octet_stream()
+        .to_string();
+
+    client.upload_file(&app, &bucket, &object_key, &file_path).await?;
+
+    let callback_config = load_callback_config().await.unwrap_or_default();
+
+    let object_info = S3ObjectInfo {
+        bucket: bucket.clone(),
+        key: object_key.clone(),
+        prefix: prefix.clone(),
+        size: file_size,
+        etag: String::new(),
+        content_type,
+    };
+
+    let region_str = region.unwrap_or_else(|| "us-east-1".to_string());
+
+    let result = execute_upload_callback(&app, &callback_config, &object_info, &region_str).await;
+
+    Ok(result)
 }
 
 #[tauri::command]

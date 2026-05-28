@@ -32,7 +32,10 @@ pub fn run() {
             commands::transfer::download_files_as_zip,
             commands::rename::rename_object,
             commands::presigned::generate_presigned_url,
-            commands::search::search_objects
+            commands::search::search_objects,
+            commands::callback::save_callback_config,
+            commands::callback::load_callback_config,
+            commands::callback::delete_callback_config
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

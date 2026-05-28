@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { invoke } from "@tauri-apps/api/core";
 import { useExplorerStore } from "../store/explorerStore";
+import { useCredentialStore } from "../store/credentialStore";
 
 interface DragDropPayload {
   paths: string[];
@@ -10,6 +11,7 @@ interface DragDropPayload {
 
 export function useDragDropUpload() {
   const { selectedBucket, currentPrefix, setIsLoading, setError, setObjects } = useExplorerStore();
+  const { credentials } = useCredentialStore();
   const [isDragging, setIsDragging] = useState(false);
 
   useEffect(() => {
@@ -36,11 +38,14 @@ export function useDragDropUpload() {
       setIsLoading(true);
 
       try {
+        const region = credentials && 'region' in credentials ? credentials.region : 'us-east-1';
+        
         for (const filePath of paths) {
           await invoke("upload_file", {
             bucket: selectedBucket,
             prefix: currentPrefix,
             filePath,
+            region,
           });
         }
 

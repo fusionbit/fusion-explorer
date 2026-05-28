@@ -1,9 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useCredentialStore } from "./store/credentialStore";
 import { useExplorerStore } from "./store/explorerStore";
 import { useTransferStore } from "./store/transferStore";
 import { useTransferEvents } from "./hooks/useTransferEvents";
 import { useDragDropUpload } from "./hooks/useDragDropUpload";
+import { useCallbackEvents } from "./hooks/useCallbackEvents";
 import { invoke } from "@tauri-apps/api/core";
 import { ProfileSelection } from "./components/auth/ProfileSelection";
 import { Sidebar } from "./components/layout/Sidebar";
@@ -14,15 +15,18 @@ import { FileGrid } from "./components/explorer/FileGrid";
 import { ExplorerActions } from "./components/explorer/ExplorerActions";
 import { TransferQueue } from "./components/transfer/TransferQueue";
 import { DownloadProgressPanel } from "./components/transfer/DownloadProgressPanel";
-import { Database, UploadCloud, ArrowUpDown, LogOut } from "lucide-react";
+import { Database, UploadCloud, ArrowUpDown, LogOut, Settings } from "lucide-react";
+import { CallbackSettingsDialog } from "./components/dialogs/CallbackSettingsDialog";
 import "./App.css";
 
 function AppContent() {
   const { isAuthenticated, loadProfiles } = useCredentialStore();
+  const [callbackDialogOpen, setCallbackDialogOpen] = useState(false);
   const { selectedBucket, currentPrefix, setObjects, setIsLoading, setError, viewMode } = useExplorerStore();
   const { toggleQueue, transfers } = useTransferStore();
 
   useTransferEvents();
+  useCallbackEvents();
   const { isDragging } = useDragDropUpload();
 
   const activeTransfersCount = Object.values(transfers).filter(
@@ -105,6 +109,15 @@ function AppContent() {
               </span>
             </div>
 
+            {/* Callback Settings */}
+            <button
+              onClick={() => setCallbackDialogOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-700 transition-colors"
+              title="Callback Settings"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+
             {/* Logout */}
             <button
               onClick={() => useCredentialStore.getState().logout()}
@@ -155,6 +168,10 @@ function AppContent() {
       </div>
 
       <GlobalSearch />
+      <CallbackSettingsDialog 
+        open={callbackDialogOpen} 
+        onOpenChange={setCallbackDialogOpen} 
+      />
     </div>
   );
 }
