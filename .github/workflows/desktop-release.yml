@@ -1,0 +1,148 @@
+name: Desktop release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }} installer
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      matrix:
+        include:
+          - platform: macOS
+            runner: macos-15
+            target: universal-apple-darwin
+            rust-targets: aarch64-apple-darwin x86_64-apple-darwin
+            bundle: dmg
+            pattern: '*.dmg'
+            filename: Fusion-Explorer-macOS.dmg
+          - platform: Windows x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+            bundle: nsis
+            pattern: '*-setup.exe'
+            filename: Fusion-Explorer-Windows-x64-Setup.exe
+    env:
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Install Rust targets
+        env:
+          RUST_TARGETS: ${{ matrix.rust-targets }}
+        run: |
+          rustup update stable --no-self-update
+          read -ra targets <<< "$RUST_TARGETS"
+          rustup target add "${targets[@]}"
+      - run: npm ci
+      - name: Package installer
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          BUNDLE: ${{ matrix.bundle }}
+          APPLE_SIGNING_IDENTITY: ${{ matrix.bundle == 'dmg' && '-' || '' }}
+          INSTALLER_PATTERN: ${{ matrix.pattern }}
+          INSTALLER_NAME: ${{ matrix.filename }}
+        run: |
+          npm run tauri build -- --target "$BUILD_TARGET" --bundles "$BUNDLE" --ci -- --locked
+
+          shopt -s nullglob
+          # Expand only the filename pattern inside Tauri's bundle directory.
+          # shellcheck disable=SC2206
+          installers=("src-tauri/target/$BUILD_TARGET/release/bundle/$BUNDLE/"$INSTALLER_PATTERN)
+          if [[ ${#installers[@]} -ne 1 || ! -s "${installers[0]}" ]]; then
+            echo "Expected exactly one nonempty $BUNDLE installer."
+            exit 1
+          fi
+
+          mkdir -p installers
+          cp "${installers[0]}" "installers/$INSTALLER_NAME"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fusion-explorer-${{ matrix.bundle }}
+          path: installers/${{ matrix.filename }}
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 1
+
+  publish:
+    name: Publish latest installers
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fusion-explorer-*
+          merge-multiple: true
+          path: installers
+      - name: Publish release and prune previous desktop releases
+        run: |
+          main_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$main_sha" != "$GITHUB_SHA" ]]; then
+            echo "Skipping publication because main has advanced."
+            exit 0
+          fi
+
+          mac_installer=installers/Fusion-Explorer-macOS.dmg
+          windows_installer=installers/Fusion-Explorer-Windows-x64-Setup.exe
+          test -s "$mac_installer"
+          test -s "$windows_installer"
+
+          release_tag="desktop-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          gh release create "$release_tag" "$mac_installer" "$windows_installer" \
+            --target "$GITHUB_SHA" --title 'Fusion Explorer' --latest --notes-file - <<EOF
+          Built from commit \`$GITHUB_SHA\`.
+
+          - macOS (Apple Silicon and Intel) uses the universal DMG. The app is ad-hoc signed and macOS may require approval in Privacy & Security.
+          - Windows (x64) uses the setup EXE. SmartScreen may warn about the unsigned installer.
+          EOF
+
+          # Leave the previous release in place until both new installers are public.
+          gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name | test("^desktop-[0-9]+-[0-9]+$")) | [.tag_name, .draft] | @tsv' |
+            while IFS=$'\t' read -r previous_tag is_draft; do
+              if [[ "$previous_tag" == "$release_tag" ]]; then
+                continue
+              fi
+              if [[ "$is_draft" == true ]]; then
+                gh release delete "$previous_tag" --yes
+              else
+                gh release delete "$previous_tag" --cleanup-tag --yes
+              fi
+            done
+      - name: Remove temporary installer artifacts
+        run: |
+          gh api --paginate "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name == "fusion-explorer-dmg" or .name == "fusion-explorer-nsis") | .id' |
+            while IFS= read -r artifact_id; do
+              gh api --method DELETE "repos/$GH_REPO/actions/artifacts/$artifact_id"
+            done
