@@ -23,7 +23,12 @@ pub struct ObjectInfo {
 pub trait StorageClient: Send + Sync {
     async fn list_buckets(&self) -> Result<Vec<BucketInfo>, String>;
     
-    async fn list_objects(&self, bucket: &str, prefix: &str) -> Result<Vec<ObjectInfo>, String>;
+    async fn list_objects(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        folders_only: bool,
+    ) -> Result<Vec<ObjectInfo>, String>;
     
     async fn put_object(&self, bucket: &str, key: &str, body: Vec<u8>) -> Result<(), String>;
     
@@ -47,6 +52,8 @@ pub trait StorageClient: Send + Sync {
     async fn delete_objects(&self, bucket: &str, keys: Vec<String>) -> Result<(), String>;
     
     async fn copy_object(&self, bucket: &str, source_key: &str, dest_key: &str) -> Result<(), String>;
+
+    async fn move_file(&self, bucket: &str, source_key: &str, dest_key: &str) -> Result<(), String>;
     
     async fn generate_presigned_url(&self, bucket: &str, key: &str, expires_in_secs: u32) -> Result<String, String>;
 

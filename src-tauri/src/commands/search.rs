@@ -49,7 +49,7 @@ pub async fn search_objects(
             // In a production app with huge buckets, you'd need pagination and probably
             // a proper indexing service (like AWS Macie or ElasticSearch) 
             // rather than real-time ListObjects.
-            if let Ok(objects) = client_clone.list_objects(&bucket_name_clone, "").await {
+            if let Ok(objects) = client_clone.list_objects(&bucket_name_clone, "", false).await {
                 for obj in objects {
                     if obj.key.to_lowercase().contains(&query_clone) {
                         let size = obj.size;

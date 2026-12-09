@@ -24,6 +24,7 @@ pub fn run() {
             commands::client::init_s3_client,
             commands::buckets::list_buckets,
             commands::objects::list_objects,
+            commands::objects::move_files,
             commands::transfer::upload_file,
             commands::transfer::download_file,
             commands::transfer::create_folder,

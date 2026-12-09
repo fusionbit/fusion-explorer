@@ -38,6 +38,8 @@ function AppContent() {
   }, [loadProfiles]);
 
   useEffect(() => {
+    let active = true;
+
     async function loadObjects() {
       if (!selectedBucket) return;
 
@@ -49,16 +51,19 @@ function AppContent() {
           bucket: selectedBucket,
           prefix: currentPrefix
         });
-        setObjects(objects as any);
+        if (active) setObjects(objects as any);
       } catch (err) {
-        console.error("Failed to load objects:", err);
-        setError(err instanceof Error ? err.message : String(err));
+        if (active) {
+          console.error("Failed to load objects:", err);
+          setError(err instanceof Error ? err.message : String(err));
+        }
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     }
 
     loadObjects();
+    return () => { active = false; };
   }, [selectedBucket, currentPrefix, setObjects, setIsLoading, setError]);
 
   if (!isAuthenticated) {

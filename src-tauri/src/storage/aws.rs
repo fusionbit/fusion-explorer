@@ -1,4 +1,8 @@
 use async_trait::async_trait;
+use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
+use aws_sdk_s3::operation::head_object::HeadObjectOutput;
+use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
+use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use aws_sdk_s3::Client;
 use std::fs::File;
 use std::io::Read;
@@ -9,6 +13,10 @@ use std::time::Duration;
 use super::{BucketInfo, ObjectInfo, StorageClient};
 use crate::commands::transfer::ProgressEvent;
 
+const MAX_SINGLE_COPY_SIZE: i64 = 5 * 1024 * 1024 * 1024;
+const MAX_COPY_PARTS: i64 = 10_000;
+const DEFAULT_COPY_PART_SIZE: i64 = 512 * 1024 * 1024;
+
 pub struct AwsStorage {
     client: Client,
 }
@@ -16,6 +24,120 @@ pub struct AwsStorage {
 impl AwsStorage {
     pub fn new(client: Client) -> Self {
         Self { client }
+    }
+
+    async fn copy_large_file(
+        &self,
+        bucket: &str,
+        source_key: &str,
+        dest_key: &str,
+        source: &HeadObjectOutput,
+        size: i64,
+        etag: &str,
+    ) -> Result<(), String> {
+        let tags = self.client
+            .get_object_tagging()
+            .bucket(bucket)
+            .key(source_key)
+            .send()
+            .await
+            .map_err(|e| format!("Could not read the source file tags: {}", e))?;
+        let tagging = tags.tag_set().iter().map(|tag| {
+            format!("{}={}", urlencoding::encode(tag.key()), urlencoding::encode(tag.value()))
+        }).collect::<Vec<_>>().join("&");
+
+        let upload = self.client
+            .create_multipart_upload()
+            .bucket(bucket)
+            .key(dest_key)
+            .set_tagging((!tagging.is_empty()).then_some(tagging))
+            .set_storage_class(source.storage_class().cloned())
+            .set_metadata(source.metadata().cloned())
+            .set_cache_control(source.cache_control().map(str::to_owned))
+            .set_content_disposition(source.content_disposition().map(str::to_owned))
+            .set_content_encoding(source.content_encoding().map(str::to_owned))
+            .set_content_language(source.content_language().map(str::to_owned))
+            .set_content_type(source.content_type().map(str::to_owned))
+            .set_website_redirect_location(source.website_redirect_location().map(str::to_owned))
+            .set_expires(source.expires_string().and_then(|value| DateTime::from_str(value, DateTimeFormat::HttpDate).ok()))
+            .send()
+            .await
+            .map_err(copy_error)?;
+        let upload_id = upload.upload_id().ok_or("S3 did not return a multipart upload ID.")?;
+
+        let result = async {
+            let copy_source = copy_source(bucket, source_key);
+            let part_size = DEFAULT_COPY_PART_SIZE.max((size - 1) / MAX_COPY_PARTS + 1);
+            let mut parts = Vec::new();
+            let mut start = 0;
+            while start < size {
+                let end = (start + part_size).min(size) - 1;
+                let part_number = parts.len() as i32 + 1;
+                let part = self.client
+                    .upload_part_copy()
+                    .bucket(bucket)
+                    .key(dest_key)
+                    .upload_id(upload_id)
+                    .part_number(part_number)
+                    .copy_source(&copy_source)
+                    .copy_source_if_match(etag)
+                    .copy_source_range(format!("bytes={start}-{end}"))
+                    .send()
+                    .await
+                    .map_err(copy_error)?;
+                let etag = part.copy_part_result()
+                    .and_then(|result| result.e_tag())
+                    .ok_or("S3 did not confirm a copied part.")?;
+                parts.push(CompletedPart::builder().part_number(part_number).e_tag(etag).build());
+                start = end + 1;
+            }
+
+            let completed = self.client
+                .complete_multipart_upload()
+                .bucket(bucket)
+                .key(dest_key)
+                .upload_id(upload_id)
+                .if_none_match("*")
+                .multipart_upload(CompletedMultipartUpload::builder().set_parts(Some(parts)).build())
+                .send()
+                .await
+                .map_err(copy_error)?;
+            completed.e_tag().ok_or("S3 did not confirm the completed copy.")?;
+            Ok(())
+        }.await;
+
+        if let Err(reason) = result {
+            if let Err(e) = self.client
+                .abort_multipart_upload()
+                .bucket(bucket)
+                .key(dest_key)
+                .upload_id(upload_id)
+                .send()
+                .await
+            {
+                return Err(format!("{reason} Could not clean up the incomplete copy: {e}"));
+            }
+            return Err(reason);
+        }
+        Ok(())
+    }
+}
+
+fn copy_source(bucket: &str, key: &str) -> String {
+    let encoded_key = key.split('/').map(|segment| urlencoding::encode(segment))
+        .collect::<Vec<_>>().join("/");
+    format!("{bucket}/{encoded_key}")
+}
+
+fn copy_error<E: ProvideErrorMetadata>(error: SdkError<E>) -> String {
+    let status = error.raw_response().map(|response| response.status().as_u16());
+    if matches!(status, Some(409 | 412)) {
+        return "The destination file already exists or the source file changed.".into();
+    }
+    let reason = error.as_service_error().and_then(ProvideErrorMetadata::message);
+    match reason {
+        Some(reason) => format!("Could not copy the source file: {reason}"),
+        None => format!("Could not copy the source file: {error}"),
     }
 }
 
@@ -41,78 +163,75 @@ impl StorageClient for AwsStorage {
         Ok(result)
     }
 
-    async fn list_objects(&self, bucket: &str, prefix: &str) -> Result<Vec<ObjectInfo>, String> {
-        let mut builder = self.client.list_objects_v2().bucket(bucket).delimiter("/");
-        
-        if !prefix.is_empty() {
-            builder = builder.prefix(prefix);
-        }
-
-        let resp = builder
-            .send()
-            .await
-            .map_err(|e| format!("Failed to list objects: {}", e))?;
-
+    async fn list_objects(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        folders_only: bool,
+    ) -> Result<Vec<ObjectInfo>, String> {
+        let mut pages = self.client
+            .list_objects_v2()
+            .bucket(bucket)
+            .delimiter("/")
+            .prefix(prefix)
+            .into_paginator()
+            .send();
         let mut objects = Vec::new();
 
-        // Add folders (common prefixes)
-        for common_prefix in resp.common_prefixes() {
-            if let Some(p) = common_prefix.prefix() {
-                // Get just the folder name without full path
-                let name = if p.ends_with('/') {
-                    let parts: Vec<&str> = p.trim_end_matches('/').split('/').collect();
-                    if let Some(last) = parts.last() {
-                        format!("{}/", last)
-                    } else {
-                        p.to_string()
-                    }
-                } else {
-                    p.to_string()
-                };
-
-                objects.push(ObjectInfo {
-                    key: name,
-                    size: 0,
-                    last_modified: String::new(),
-                    e_tag: String::new(),
-                    storage_class: String::new(),
-                    is_folder: true,
-                });
+        while let Some(page) = pages.next().await {
+            let resp = page.map_err(|e| format!("Failed to list objects: {}", e))?;
+            for folder in resp.common_prefixes() {
+                if let Some(name) = folder.prefix().and_then(|path| path.strip_prefix(prefix)) {
+                    objects.push(ObjectInfo {
+                        key: name.to_string(),
+                        size: 0,
+                        last_modified: String::new(),
+                        e_tag: String::new(),
+                        storage_class: String::new(),
+                        is_folder: true,
+                    });
+                }
             }
-        }
 
-        // Add files
-        for obj in resp.contents() {
-            let key = obj.key().unwrap_or_default();
-            
-            // Skip the directory object itself if it exists
-            if key == prefix {
+            if folders_only {
                 continue;
             }
 
-            // Get just the filename
-            let name = if let Some(last) = key.split('/').last() {
-                last.to_string()
-            } else {
-                key.to_string()
-            };
+            // Add files
+            for obj in resp.contents() {
+                let key = obj.key().unwrap_or_default();
 
-            // Format date properly
-            let date = obj.last_modified()
-                .map(|d| {
-                    let secs = d.secs();
-                    format!("{}", secs * 1000)
-                })
-                .unwrap_or_default();
+                // Skip the directory object itself if it exists
+                if key == prefix {
+                    continue;
+                }
 
-            objects.push(ObjectInfo {
-                key: name,
-                size: obj.size().unwrap_or(0),
-                last_modified: date,
-                e_tag: obj.e_tag().unwrap_or_default().trim_matches('"').to_string(),
-                storage_class: obj.storage_class().map(|s| s.as_str().to_string()).unwrap_or_else(|| "STANDARD".to_string()),
-                is_folder: false,
-            });
+                // Get just the filename
+                let name = if let Some(last) = key.split('/').last() {
+                    last.to_string()
+                } else {
+                    key.to_string()
+                };
+
+                // Format date properly
+                let date = obj.last_modified()
+                    .map(|d| {
+                        let secs = d.secs();
+                        format!("{}", secs * 1000)
+                    })
+                    .unwrap_or_default();
+
+                objects.push(ObjectInfo {
+                    key: name,
+                    size: obj.size().unwrap_or(0),
+                    last_modified: date,
+                    e_tag: obj.e_tag().unwrap_or_default().trim_matches('"').to_string(),
+                    storage_class: obj.storage_class().map(|s| s.as_str().to_string()).unwrap_or_else(|| "STANDARD".to_string()),
+                    is_folder: false,
+                });
+            }
+
+            break;
         }
 
         // Sort: folders first, then alphabetically
@@ -230,7 +349,7 @@ impl StorageClient for AwsStorage {
     }
 
     async fn copy_object(&self, bucket: &str, source_key: &str, dest_key: &str) -> Result<(), String> {
-        let copy_source = format!("{}/{}", bucket, source_key);
+        let copy_source = copy_source(bucket, source_key);
 
         self.client
             .copy_object()
@@ -240,6 +359,55 @@ impl StorageClient for AwsStorage {
             .send()
             .await
             .map_err(|e| format!("Failed to copy object: {}", e))?;
+
+        Ok(())
+    }
+
+    async fn move_file(&self, bucket: &str, source_key: &str, dest_key: &str) -> Result<(), String> {
+        let source = self.client
+            .head_object()
+            .bucket(bucket)
+            .key(source_key)
+            .send()
+            .await
+            .map_err(|e| format!("Could not read the source file: {}", e))?;
+        let etag = source.e_tag().ok_or("The source file has no ETag.")?;
+
+        match self.client.head_object().bucket(bucket).key(dest_key).send().await {
+            Ok(_) => return Err("A file with this name already exists at the destination.".into()),
+            Err(e) if e.as_service_error().is_some_and(|err| err.is_not_found()) => {}
+            Err(e) => return Err(format!("Could not check the destination: {}", e)),
+        }
+
+        let size = source.content_length().ok_or("The source file has no size.")?;
+        if size > MAX_SINGLE_COPY_SIZE {
+            self.copy_large_file(bucket, source_key, dest_key, &source, size, etag).await?;
+        } else {
+            let copied = self.client
+                .copy_object()
+                .bucket(bucket)
+                .copy_source(copy_source(bucket, source_key))
+                .copy_source_if_match(etag)
+                .if_none_match("*")
+                .key(dest_key)
+                .set_storage_class(source.storage_class().cloned())
+                .set_website_redirect_location(source.website_redirect_location().map(str::to_owned))
+                .send()
+                .await
+                .map_err(copy_error)?;
+            copied.copy_object_result()
+                .and_then(|result| result.e_tag())
+                .ok_or("S3 did not confirm the copied file.")?;
+        }
+
+        self.client
+            .delete_object()
+            .bucket(bucket)
+            .key(source_key)
+            .if_match(etag)
+            .send()
+            .await
+            .map_err(|e| format!("Copied to the destination, but could not remove the original: {}", e))?;
 
         Ok(())
     }

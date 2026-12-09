@@ -70,11 +70,12 @@ export const useExplorerStore = create<ExplorerState>()(
         selectedObjects: new Set(),
         searchQuery: ''
       }),
-      setCurrentPrefix: (prefix) => set({
+      setCurrentPrefix: (prefix) => set((state) => ({
         currentPrefix: prefix,
+        objects: prefix === state.currentPrefix ? state.objects : [],
         selectedObjects: new Set(),
         searchQuery: ''
-      }),
+      })),
       setObjects: (objects) => set({ objects }),
       setIsLoading: (isLoading) => set({ isLoading }),
       setError: (error) => set({ error }),
@@ -134,6 +135,7 @@ export const useExplorerStore = create<ExplorerState>()(
         const newPrefix = segments.length > 0 ? segments.join('/') + '/' : '';
         set({
           currentPrefix: newPrefix,
+          objects: [],
           selectedObjects: new Set()
         });
       }

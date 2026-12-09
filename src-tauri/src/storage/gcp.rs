@@ -51,6 +51,21 @@ struct GcsBucket {
 struct GcsObjectList {
     items: Option<Vec<GcsObject>>,
     prefixes: Option<Vec<String>>,
+    #[serde(rename = "nextPageToken")]
+    next_page_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GcsObjectVersion {
+    generation: String,
+    metageneration: String,
+}
+
+#[derive(Deserialize)]
+struct GcsRewriteResponse {
+    done: bool,
+    #[serde(rename = "rewriteToken")]
+    rewrite_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -145,6 +160,45 @@ impl GcpStorage {
         let token = self.get_token().await?;
         Ok(self.client.request(method, url).bearer_auth(token))
     }
+
+    async fn rewrite_object(
+        &self,
+        bucket: &str,
+        source_key: &str,
+        dest_key: &str,
+        source_version: Option<&GcsObjectVersion>,
+    ) -> Result<(), String> {
+        let url = format!(
+            "https://storage.googleapis.com/storage/v1/b/{}/o/{}/rewriteTo/b/{}/o/{}",
+            bucket, encode_uri(source_key), bucket, encode_uri(dest_key)
+        );
+        let mut rewrite_token = None;
+        loop {
+            let mut request = self.req(Method::POST, &url).await?;
+            if let Some(version) = source_version {
+                request = request.query(&[
+                    ("ifGenerationMatch", "0"),
+                    ("ifSourceGenerationMatch", version.generation.as_str()),
+                    ("ifSourceMetagenerationMatch", version.metageneration.as_str()),
+                ]);
+            }
+            if let Some(token) = &rewrite_token {
+                request = request.query(&[("rewriteToken", token)]);
+            }
+
+            let response = request.send().await.map_err(|e| e.to_string())?;
+            if source_version.is_some() && response.status() == reqwest::StatusCode::PRECONDITION_FAILED {
+                return Err("The destination file already exists or the source file changed.".into());
+            }
+            let result: GcsRewriteResponse = response
+                .error_for_status().map_err(|e| format!("Could not copy the source file: {}", e))?
+                .json().await.map_err(|e| e.to_string())?;
+            if result.done {
+                return Ok(());
+            }
+            rewrite_token = Some(result.rewrite_token.ok_or("Cloud Storage did not finish copying the file.")?);
+        }
+    }
 }
 
 fn encode_uri(path: &str) -> String {
@@ -175,76 +229,82 @@ impl StorageClient for GcpStorage {
         Ok(result)
     }
 
-    async fn list_objects(&self, bucket: &str, prefix: &str) -> Result<Vec<ObjectInfo>, String> {
-        let mut url = format!("https://storage.googleapis.com/storage/v1/b/{}/o?delimiter=/", bucket);
-        if !prefix.is_empty() {
-            url.push_str(&format!("&prefix={}", encode_uri(prefix)));
-        }
-
-        let resp = self.req(Method::GET, &url).await?.send().await.map_err(|e| e.to_string())?;
-        
-        if !resp.status().is_success() {
-            return Err(format!("Failed to list objects: {}", resp.text().await.unwrap_or_default()));
-        }
-
-        let data: GcsObjectList = resp.json().await.map_err(|e| e.to_string())?;
+    async fn list_objects(
+        &self,
+        bucket: &str,
+        prefix: &str,
+        folders_only: bool,
+    ) -> Result<Vec<ObjectInfo>, String> {
+        let url = format!("https://storage.googleapis.com/storage/v1/b/{}/o", bucket);
         let mut objects = Vec::new();
-
-        if let Some(prefixes) = data.prefixes {
-            for p in prefixes {
-                // Get just the folder name without full path
-                let name = if p.ends_with('/') {
-                    let parts: Vec<&str> = p.trim_end_matches('/').split('/').collect();
-                    if let Some(last) = parts.last() {
-                        format!("{}/", last)
-                    } else {
-                        p.to_string()
-                    }
-                } else {
-                    p.to_string()
-                };
-
-                objects.push(ObjectInfo {
-                    key: name,
-                    size: 0,
-                    last_modified: String::new(),
-                    e_tag: String::new(),
-                    storage_class: String::new(),
-                    is_folder: true,
-                });
+        let mut page_token = None;
+        loop {
+            let mut request = self.req(Method::GET, &url).await?
+                .query(&[("delimiter", "/"), ("prefix", prefix)]);
+            if folders_only {
+                request = request.query(&[("fields", "prefixes,nextPageToken")]);
             }
-        }
-
-        if let Some(items) = data.items {
-            for obj in items {
-                // Skip the directory object itself if it exists
-                if obj.name == prefix {
+            if let Some(token) = &page_token {
+                request = request.query(&[("pageToken", token)]);
+            }
+            let response = request.send().await.map_err(|e| e.to_string())?;
+            if !response.status().is_success() {
+                return Err(format!("Failed to list objects: {}", response.text().await.unwrap_or_default()));
+            }
+            let data: GcsObjectList = response.json().await.map_err(|e| e.to_string())?;
+            for folder in data.prefixes.unwrap_or_default() {
+                if let Some(name) = folder.strip_prefix(prefix) {
+                    objects.push(ObjectInfo {
+                        key: name.to_string(),
+                        size: 0,
+                        last_modified: String::new(),
+                        e_tag: String::new(),
+                        storage_class: String::new(),
+                        is_folder: true,
+                    });
+                }
+            }
+            if folders_only {
+                page_token = data.next_page_token;
+                if page_token.is_some() {
                     continue;
                 }
-
-                // Get just the filename
-                let name = if let Some(last) = obj.name.split('/').last() {
-                    last.to_string()
-                } else {
-                    obj.name.clone()
-                };
-
-                let mut ts = 0;
-                if let Some(ref updated) = obj.updated {
-                    if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(updated) {
-                        ts = dt.timestamp_millis();
-                    }
-                }
-
-                objects.push(ObjectInfo {
-                    key: name,
-                    size: obj.size.parse().unwrap_or(0),
-                    last_modified: if ts > 0 { ts.to_string() } else { String::new() },
-                    e_tag: obj.etag.unwrap_or_default(),
-                    storage_class: obj.storageClass.unwrap_or_else(|| "STANDARD".to_string()),
-                    is_folder: false,
-                });
+                break;
             }
+
+            if let Some(items) = data.items {
+                for obj in items {
+                    // Skip the directory object itself if it exists
+                    if obj.name == prefix {
+                        continue;
+                    }
+
+                    // Get just the filename
+                    let name = if let Some(last) = obj.name.split('/').last() {
+                        last.to_string()
+                    } else {
+                        obj.name.clone()
+                    };
+
+                    let mut ts = 0;
+                    if let Some(ref updated) = obj.updated {
+                        if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(updated) {
+                            ts = dt.timestamp_millis();
+                        }
+                    }
+
+                    objects.push(ObjectInfo {
+                        key: name,
+                        size: obj.size.parse().unwrap_or(0),
+                        last_modified: if ts > 0 { ts.to_string() } else { String::new() },
+                        e_tag: obj.etag.unwrap_or_default(),
+                        storage_class: obj.storageClass.unwrap_or_else(|| "STANDARD".to_string()),
+                        is_folder: false,
+                    });
+                }
+            }
+
+            break;
         }
 
         // Sort: folders first, then alphabetically
@@ -369,15 +429,31 @@ impl StorageClient for GcpStorage {
     }
 
     async fn copy_object(&self, bucket: &str, source_key: &str, dest_key: &str) -> Result<(), String> {
-        let url = format!(
-            "https://storage.googleapis.com/storage/v1/b/{}/o/{}/rewriteTo/b/{}/o/{}",
-            bucket, encode_uri(source_key), bucket, encode_uri(dest_key)
-        );
+        self.rewrite_object(bucket, source_key, dest_key, None).await
+    }
 
-        let resp = self.req(Method::POST, &url).await?.send().await.map_err(|e| e.to_string())?;
-        if !resp.status().is_success() {
-            return Err(format!("Failed to copy object: {}", resp.text().await.unwrap_or_default()));
-        }
+    async fn move_file(&self, bucket: &str, source_key: &str, dest_key: &str) -> Result<(), String> {
+        let url = format!(
+            "https://storage.googleapis.com/storage/v1/b/{}/o/{}",
+            bucket, encode_uri(source_key)
+        );
+        let version: GcsObjectVersion = self.req(Method::GET, &url).await?
+            .query(&[("fields", "generation,metageneration")])
+            .send().await
+            .and_then(|response| response.error_for_status())
+            .map_err(|e| format!("Could not read the source file: {}", e))?
+            .json().await.map_err(|e| e.to_string())?;
+
+        self.rewrite_object(bucket, source_key, dest_key, Some(&version)).await?;
+
+        self.req(Method::DELETE, &url).await?
+            .query(&[
+                ("ifGenerationMatch", &version.generation),
+                ("ifMetagenerationMatch", &version.metageneration),
+            ])
+            .send().await
+            .and_then(|response| response.error_for_status())
+            .map_err(|e| format!("Copied to the destination, but could not remove the original: {}", e))?;
         Ok(())
     }
 
