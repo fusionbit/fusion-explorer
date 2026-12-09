@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
-import { invoke } from "@tauri-apps/api/core";
+import { listen, TauriEvent } from "@tauri-apps/api/event";
 import { useExplorerStore } from "../store/explorerStore";
 import { useCredentialStore } from "../store/credentialStore";
+import { uploadFiles } from "../lib/uploadFiles";
 
 interface DragDropPayload {
   paths: string[];
@@ -10,65 +10,37 @@ interface DragDropPayload {
 }
 
 export function useDragDropUpload() {
-  const { selectedBucket, currentPrefix, setIsLoading, setError, setObjects } = useExplorerStore();
-  const { credentials } = useCredentialStore();
   const [isDragging, setIsDragging] = useState(false);
 
   useEffect(() => {
-    const unlistenEnter = listen("tauri://drag-enter", () => {
-      if (useExplorerStore.getState().selectedBucket) {
-        setIsDragging(true);
-      }
-    });
+    let active = true;
+    const listeners = [
+      listen(TauriEvent.DRAG_ENTER, () => {
+        if (active && useExplorerStore.getState().selectedBucket) setIsDragging(true);
+      }),
+      listen(TauriEvent.DRAG_LEAVE, () => {
+        if (active) setIsDragging(false);
+      }),
+      listen<DragDropPayload>(TauriEvent.DRAG_DROP, ({ payload }) => {
+        if (!active) return;
+        setIsDragging(false);
 
-    const unlistenLeave = listen("tauri://drag-leave", () => {
-      setIsDragging(false);
-    });
+        const { selectedBucket, currentPrefix } = useExplorerStore.getState();
+        const { credentials } = useCredentialStore.getState();
+        if (!selectedBucket) return;
 
-    const unlistenDrop = listen<DragDropPayload>("tauri://drag-drop", async (event) => {
-      setIsDragging(false);
-      
-      const { selectedBucket, currentPrefix } = useExplorerStore.getState();
-      if (!selectedBucket) return;
-
-      const paths = event.payload.paths;
-      if (!paths || paths.length === 0) return;
-
-      // Small delay to ensure state update
-      setIsLoading(true);
-
-      try {
-        const region = credentials && 'region' in credentials ? credentials.region : 'us-east-1';
-        
-        for (const filePath of paths) {
-          await invoke("upload_file", {
-            bucket: selectedBucket,
-            prefix: currentPrefix,
-            filePath,
-            region,
-          });
-        }
-
-        // Refresh objects
-        const newObjects = await invoke('list_objects', {
-          bucket: selectedBucket,
-          prefix: currentPrefix
-        });
-        setObjects(newObjects as any);
-
-      } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setIsLoading(false);
-      }
-    });
+        uploadFiles(payload.paths, { bucket: selectedBucket, prefix: currentPrefix, credentials })
+          .catch((err) => console.error("Could not start the dropped uploads:", err));
+      }),
+    ].map((listener) => listener.catch((err) => {
+      console.error("Could not register a file drop listener:", err);
+    }));
 
     return () => {
-      unlistenEnter.then(f => f());
-      unlistenLeave.then(f => f());
-      unlistenDrop.then(f => f());
+      active = false;
+      listeners.forEach((listener) => { void listener.then((unlisten) => unlisten?.()); });
     };
-  }, [selectedBucket, currentPrefix, setIsLoading, setError, setObjects]);
+  }, []);
 
   return { isDragging };
 }

@@ -2,8 +2,13 @@ import { useTransferStore } from "../../store/transferStore";
 import { ScrollArea } from "../ui/scroll-area";
 import { Button } from "../ui/button";
 import { formatBytes } from "../../utils/formatters";
-import { X, Upload, Download, CheckCircle2, AlertCircle, Clock } from "lucide-react";
+import { X, Upload, Download, CheckCircle2, AlertCircle, Clock, Loader2 } from "lucide-react";
 import { Progress } from "../ui/progress";
+
+const transferStatus = {
+  upload: { pending: "Queued", in_progress: "Uploading…", completed: "Uploaded", failed: "Upload failed" },
+  download: { pending: "Queued", in_progress: "Downloading…", completed: "Downloaded", failed: "Download failed" },
+};
 
 export function TransferQueue() {
   const { transfers, isQueueOpen, toggleQueue, clearCompleted, removeTransfer } = useTransferStore();
@@ -15,8 +20,8 @@ export function TransferQueue() {
   const inProgressCount = activeTransfers.filter(t => t.status === 'in_progress' || t.status === 'pending').length;
 
   return (
-    <div className="absolute bottom-4 right-4 w-96 bg-white rounded-lg shadow-xl border border-gray-200 flex flex-col max-h-[600px] z-50">
-      <div className="p-3 border-b flex items-center justify-between bg-gray-50 rounded-t-lg">
+    <div aria-label="Transfers" role="region" className="pointer-events-auto flex max-h-[600px] min-h-0 w-96 max-w-full flex-col rounded-lg border border-gray-200 bg-white shadow-xl">
+      <div className="p-3 border-b flex shrink-0 items-center justify-between bg-gray-50 rounded-t-lg">
         <div className="flex items-center gap-2">
           <h3 className="font-medium text-sm text-gray-800">Transfers</h3>
           {inProgressCount > 0 && (
@@ -29,13 +34,13 @@ export function TransferQueue() {
           <Button variant="ghost" size="sm" onClick={clearCompleted} className="h-7 text-xs px-2" title="Clear completed">
             Clear
           </Button>
-          <Button variant="ghost" size="icon" onClick={toggleQueue} className="h-7 w-7">
+          <Button aria-label="Close transfers" variant="ghost" size="icon" onClick={toggleQueue} className="h-7 w-7">
             <X className="h-4 w-4" />
           </Button>
         </div>
       </div>
 
-      <ScrollArea className="flex-1 p-2">
+      <ScrollArea className="min-h-0 flex-1 p-2">
         {activeTransfers.length === 0 ? (
           <div className="p-4 text-center text-sm text-gray-500">
             No active transfers
@@ -59,11 +64,9 @@ export function TransferQueue() {
                       </span>
                     </div>
 
-                    {item.status === 'completed' && <CheckCircle2 className="h-4 w-4 text-green-500 shrink-0" />}
-                    {item.status === 'failed' && <AlertCircle className="h-4 w-4 text-red-500 shrink-0" />}
-                    {item.status === 'pending' && <Clock className="h-4 w-4 text-gray-400 shrink-0" />}
-
                     <button
+                      type="button"
+                      aria-label={`Dismiss ${item.fileName} transfer`}
                       onClick={() => removeTransfer(item.id)}
                       className="text-gray-400 hover:text-gray-700 shrink-0 ml-2"
                     >
@@ -71,7 +74,17 @@ export function TransferQueue() {
                     </button>
                   </div>
 
-                  {(item.status === 'in_progress' || item.status === 'pending') && (
+                  <div role="status" className="flex items-center gap-1.5 text-xs text-gray-600">
+                    {item.status === 'completed' && <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 text-green-600" />}
+                    {item.status === 'failed' && <AlertCircle aria-hidden="true" className="h-3.5 w-3.5 text-red-600" />}
+                    {item.status === 'pending' && <Clock aria-hidden="true" className="h-3.5 w-3.5" />}
+                    {item.status === 'in_progress' && <Loader2 aria-hidden="true" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+                    <span className="sr-only">{item.fileName} </span>
+                    <span>{transferStatus[item.type][item.status]}</span>
+                    {item.type === 'upload' && item.total > 0 && <span>· {formatBytes(item.total)}</span>}
+                  </div>
+
+                  {item.type === 'download' && (item.status === 'in_progress' || item.status === 'pending') && (
                     <div className="space-y-1.5">
                       <Progress value={progress} className="h-1.5" />
                       <div className="flex justify-between text-xs text-gray-500">

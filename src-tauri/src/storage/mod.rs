@@ -39,7 +39,6 @@ pub trait StorageClient: Send + Sync {
 
     async fn upload_file(
         &self,
-        app: &tauri::AppHandle,
         bucket: &str,
         key: &str,
         file_path: &str,

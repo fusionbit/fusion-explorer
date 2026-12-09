@@ -323,26 +323,14 @@ impl StorageClient for GcpStorage {
 
     async fn upload_file(
         &self,
-        app: &AppHandle,
         bucket: &str,
         key: &str,
         file_path: &str,
     ) -> Result<(), String> {
         let mut file = File::open(file_path).map_err(|e| format!("Failed to open file: {}", e))?;
-        let metadata = file.metadata().map_err(|e| format!("Failed to read metadata: {}", e))?;
-        let total_size = metadata.len();
-        
-        let path = std::path::Path::new(file_path);
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
 
         let mut buffer = Vec::new();
         file.read_to_end(&mut buffer).map_err(|e| format!("Failed to read file: {}", e))?;
-
-        let _ = app.emit("upload-progress", ProgressEvent {
-            file_name: file_name.clone(),
-            loaded: 0,
-            total: total_size,
-        });
 
         let url = format!(
             "https://storage.googleapis.com/upload/storage/v1/b/{}/o?uploadType=media&name={}",
@@ -361,12 +349,6 @@ impl StorageClient for GcpStorage {
         if !resp.status().is_success() {
             return Err(format!("Failed to upload file: {}", resp.text().await.unwrap_or_default()));
         }
-
-        let _ = app.emit("upload-progress", ProgressEvent {
-            file_name,
-            loaded: total_size,
-            total: total_size,
-        });
 
         Ok(())
     }

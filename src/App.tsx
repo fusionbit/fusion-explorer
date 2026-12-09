@@ -153,8 +153,10 @@ function AppContent() {
               viewMode === 'list' ? <FileList /> : <FileGrid />
             )}
 
-            <TransferQueue />
-            <DownloadProgressPanel />
+            <div className="pointer-events-none absolute inset-4 z-40 flex flex-col items-end justify-end gap-2">
+              <DownloadProgressPanel />
+              <TransferQueue />
+            </div>
 
             {isDragging && (
               <div className="absolute inset-0 z-50 bg-blue-50/90 flex flex-col items-center justify-center border-4 border-dashed border-blue-400 m-4 rounded-xl">

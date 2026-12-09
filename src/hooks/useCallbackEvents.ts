@@ -10,57 +10,52 @@ interface CallbackEventPayload {
 
 export function useCallbackEvents() {
   useEffect(() => {
-    const unlisten = listen<CallbackEventPayload>('callback-complete', (event) => {
-      const { file_name, success, status_code, error_message } = event.payload;
+    let active = true;
+    const stack = document.createElement('div');
+    stack.className = 'pointer-events-none fixed right-4 top-16 z-50 flex max-w-[calc(100%-2rem)] flex-col items-end gap-2';
+    document.body.appendChild(stack);
+    const timers = new Set<ReturnType<typeof setTimeout>>();
 
-      if (success) {
-        // Show success toast
-        const toast = document.createElement('div');
-        toast.className = 'fixed bottom-4 right-4 z-50 px-4 py-3 bg-green-50 border border-green-200 rounded-lg shadow-lg flex items-center gap-3 animate-in fade-in slide-in-from-bottom-2';
-        toast.innerHTML = `
-          <div class="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center shrink-0">
-            <svg class="w-4 h-4 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path>
-            </svg>
-          </div>
-          <div>
-            <p class="text-sm font-medium text-green-900">Callback Successful</p>
-            <p class="text-xs text-green-700">${file_name} - HTTP ${status_code || 200}</p>
-          </div>
-        `;
-        document.body.appendChild(toast);
-        
-        setTimeout(() => {
-          toast.classList.add('animate-out', 'fade-out');
-          setTimeout(() => toast.remove(), 200);
-        }, 4000);
-      } else {
-        // Show error toast
-        const toast = document.createElement('div');
-        toast.className = 'fixed bottom-4 right-4 z-50 px-4 py-3 bg-red-50 border border-red-200 rounded-lg shadow-lg flex items-start gap-3 animate-in fade-in slide-in-from-bottom-2 max-w-md';
-        toast.innerHTML = `
-          <div class="w-8 h-8 rounded-full bg-red-100 flex items-center justify-center shrink-0 mt-0.5">
-            <svg class="w-4 h-4 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path>
-            </svg>
-          </div>
-          <div class="flex-1 min-w-0">
-            <p class="text-sm font-medium text-red-900">Callback Failed</p>
-            <p class="text-xs text-red-700 mt-0.5">${file_name}</p>
-            ${error_message ? `<p class="text-xs text-red-600 mt-1 truncate" title="${error_message}">${error_message}</p>` : ''}
-          </div>
-        `;
-        document.body.appendChild(toast);
-        
-        setTimeout(() => {
-          toast.classList.add('animate-out', 'fade-out');
-          setTimeout(() => toast.remove(), 200);
-        }, 6000);
+    const unlisten = listen<CallbackEventPayload>('callback-complete', (event) => {
+      if (!active) return;
+
+      const { file_name, success, status_code, error_message } = event.payload;
+      const toast = document.createElement('div');
+      toast.className = `max-w-full break-words rounded-lg border px-4 py-3 text-xs shadow-lg sm:max-w-md ${
+        success ? 'border-green-200 bg-green-50 text-green-800' : 'border-red-200 bg-red-50 text-red-800'
+      }`;
+      toast.setAttribute('role', success ? 'status' : 'alert');
+
+      const title = document.createElement('p');
+      title.className = 'text-sm font-medium';
+      title.textContent = success ? 'Callback Successful' : 'Callback Failed';
+      const summary = document.createElement('p');
+      summary.textContent = status_code ? `${file_name} · HTTP ${status_code}` : file_name;
+      toast.append(title, summary);
+
+      if (error_message) {
+        const details = document.createElement('p');
+        details.className = 'mt-1 line-clamp-2';
+        details.textContent = error_message;
+        details.title = error_message;
+        toast.appendChild(details);
       }
+      stack.appendChild(toast);
+
+      const timer = setTimeout(() => {
+        toast.remove();
+        timers.delete(timer);
+      }, success ? 4000 : 6000);
+      timers.add(timer);
+    }).catch((err) => {
+      console.error('Could not register the callback notification listener:', err);
     });
 
     return () => {
-      unlisten.then(f => f());
+      active = false;
+      timers.forEach((timer) => clearTimeout(timer));
+      stack.remove();
+      void unlisten.then((stop) => stop?.());
     };
   }, []);
 }

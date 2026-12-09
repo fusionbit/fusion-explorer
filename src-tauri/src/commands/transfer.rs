@@ -3,6 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
 };
+use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, State};
 use zip::write::SimpleFileOptions;
 
@@ -35,6 +36,12 @@ pub struct ProgressEvent {
     pub total: u64,
 }
 
+#[derive(serde::Serialize)]
+pub struct UploadProgress {
+    total: u64,
+    complete: bool,
+}
+
 #[tauri::command]
 pub async fn upload_file(
     app: AppHandle,
@@ -43,6 +50,7 @@ pub async fn upload_file(
     prefix: String,
     file_path: String,
     region: Option<String>,
+    progress: Channel<UploadProgress>,
 ) -> Result<CallbackResult, String> {
     let client = {
         let state_guard = state.client.lock().map_err(|e| e.to_string())?;
@@ -64,7 +72,18 @@ pub async fn upload_file(
         .first_or_octet_stream()
         .to_string();
 
-    client.upload_file(&app, &bucket, &object_key, &file_path).await?;
+    let _ = progress.send(UploadProgress {
+        total: file_size,
+        complete: false,
+    });
+
+    client.upload_file(&bucket, &object_key, &file_path).await?;
+
+    let _ = progress.send(UploadProgress {
+        total: file_size,
+        complete: true,
+    });
+    drop(progress);
 
     let callback_config = load_callback_config().await.unwrap_or_default();
 

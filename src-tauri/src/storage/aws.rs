@@ -183,30 +183,17 @@ impl StorageClient for AwsStorage {
 
     async fn upload_file(
         &self,
-        app: &AppHandle,
         bucket: &str,
         key: &str,
         file_path: &str,
     ) -> Result<(), String> {
         let mut file = File::open(file_path).map_err(|e| format!("Failed to open file: {}", e))?;
-        let metadata = file.metadata().map_err(|e| format!("Failed to read metadata: {}", e))?;
-        let total_size = metadata.len();
-        
-        let path = std::path::Path::new(file_path);
-        let file_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
 
         // Read entire file for simple upload (for production, implement multipart for large files)
         let mut buffer = Vec::new();
         file.read_to_end(&mut buffer).map_err(|e| format!("Failed to read file: {}", e))?;
 
         let byte_stream = aws_sdk_s3::primitives::ByteStream::from(buffer);
-
-        // Initial progress event
-        let _ = app.emit("upload-progress", ProgressEvent {
-            file_name: file_name.clone(),
-            loaded: 0,
-            total: total_size,
-        });
 
         self.client
             .put_object()
@@ -216,13 +203,6 @@ impl StorageClient for AwsStorage {
             .send()
             .await
             .map_err(|e| format!("Upload failed: {}", e))?;
-
-        // Final progress event
-        let _ = app.emit("upload-progress", ProgressEvent {
-            file_name,
-            loaded: total_size,
-            total: total_size,
-        });
 
         Ok(())
     }

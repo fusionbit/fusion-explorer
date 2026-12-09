@@ -20,7 +20,7 @@ export function DownloadProgressPanel() {
   };
 
   return (
-    <div className="absolute bottom-4 right-4 w-80 bg-white rounded-xl shadow-2xl border border-gray-200 z-50 overflow-hidden">
+    <div className="pointer-events-auto w-80 max-w-full shrink-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-2xl">
       {/* Header */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-100">
         <span className="font-semibold text-sm text-gray-900">

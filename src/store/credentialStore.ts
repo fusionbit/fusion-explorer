@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { useExplorerStore } from './explorerStore';
+import { useTransferStore } from './transferStore';
 
 export interface AwsCredentials {
   provider: 'aws';
@@ -133,6 +134,7 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
 
   logout: () => {
     useExplorerStore.getState().resetSession();
+    useTransferStore.setState({ transfers: {}, isQueueOpen: false });
     set({
       activeProfile: null,
       credentials: null,

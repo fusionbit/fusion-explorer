@@ -3,6 +3,7 @@ import { open, save, confirm } from "@tauri-apps/plugin-dialog";
 import { useExplorerStore } from "../../store/explorerStore";
 import { useDownloadProgressStore } from "../../store/downloadProgressStore";
 import { useCredentialStore } from "../../store/credentialStore";
+import { uploadFiles } from "../../lib/uploadFiles";
 import { Button } from "../ui/button";
 import { Upload, Download, Trash2, FolderPlus, X, Search } from "lucide-react";
 import { Input } from "../ui/input";
@@ -52,29 +53,20 @@ export function ExplorerActions() {
     if (!selectedBucket) return;
 
     try {
-      const selectedFiles = await open({
+      const selection = await open({
         multiple: true,
         directory: false,
       });
 
-      if (!selectedFiles) return;
+      if (!selection) return;
 
-      const files = Array.isArray(selectedFiles) ? selectedFiles : [selectedFiles];
-      
-      const region = credentials && 'region' in credentials ? credentials.region : 'us-east-1';
-      
-      for (const file of files) {
-        await invoke('upload_file', {
-          bucket: selectedBucket,
-          prefix: currentPrefix,
-          filePath: file,
-          region,
-        });
-      }
-
-      await handleRefresh();
+      await uploadFiles(Array.isArray(selection) ? selection : [selection], {
+        bucket: selectedBucket,
+        prefix: currentPrefix,
+        credentials,
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setToast(err instanceof Error ? err.message : String(err));
     }
   };
 
