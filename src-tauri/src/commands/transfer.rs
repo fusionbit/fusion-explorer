@@ -66,6 +66,9 @@ pub async fn upload_file(
 
     let metadata = std::fs::metadata(&file_path)
         .map_err(|e| format!("Failed to read file metadata: {}", e))?;
+    if !metadata.is_file() {
+        return Err("The upload source must be a regular file.".to_string());
+    }
     let file_size = metadata.len();
     
     let content_type = mime_guess::from_path(&file_path)

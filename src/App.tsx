@@ -165,7 +165,7 @@ function AppContent() {
             {isDragging && (
               <div className="absolute inset-0 z-50 bg-blue-50/90 flex flex-col items-center justify-center border-4 border-dashed border-blue-400 m-4 rounded-xl">
                 <UploadCloud className="w-16 h-16 text-blue-500 mb-4 animate-bounce" />
-                <h3 className="text-2xl font-bold text-blue-700">Drop files to upload</h3>
+                <h3 className="text-2xl font-bold text-blue-700">Drop files or folders to upload</h3>
                 <p className="text-blue-500 mt-2">Uploading to: {selectedBucket}/{currentPrefix}</p>
               </div>
             )}

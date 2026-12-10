@@ -15,7 +15,7 @@ interface TransferState {
   transfers: Record<string, TransferItem>;
   isQueueOpen: boolean;
 
-  addTransfer: (transfer: Omit<TransferItem, 'id' | 'timestamp' | 'loaded' | 'status'>) => string;
+  addTransfers: (transfers: Omit<TransferItem, 'id' | 'timestamp' | 'loaded' | 'status'>[]) => string[];
   updateTransfer: (id: string, updates: Partial<TransferItem>) => void;
   removeTransfer: (id: string) => void;
   clearCompleted: () => void;
@@ -27,25 +27,22 @@ export const useTransferStore = create<TransferState>((set) => ({
   transfers: {},
   isQueueOpen: false,
 
-  addTransfer: (transfer) => {
-    const id = crypto.randomUUID();
-    const newItem: TransferItem = {
-      ...transfer,
-      id,
-      timestamp: Date.now(),
-      loaded: 0,
-      status: 'pending',
-    };
+  addTransfers: (transfers) => {
+    if (transfers.length === 0) return [];
+
+    const timestamp = Date.now();
+    const newTransfers: Record<string, TransferItem> = {};
+    for (const transfer of transfers) {
+      const id = crypto.randomUUID();
+      newTransfers[id] = { ...transfer, id, timestamp, loaded: 0, status: 'pending' };
+    }
 
     set((state) => ({
-      transfers: {
-        ...state.transfers,
-        [id]: newItem
-      },
-      isQueueOpen: true // Auto-open queue when adding items
+      transfers: { ...state.transfers, ...newTransfers },
+      isQueueOpen: true,
     }));
 
-    return id;
+    return Object.keys(newTransfers);
   },
 
   updateTransfer: (id, updates) => {

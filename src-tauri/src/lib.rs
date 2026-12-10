@@ -25,6 +25,7 @@ pub fn run() {
             commands::buckets::list_buckets,
             commands::objects::list_objects,
             commands::objects::move_files,
+            commands::upload_paths::prepare_uploads,
             commands::transfer::upload_file,
             commands::transfer::download_file,
             commands::transfer::create_folder,
