@@ -2,7 +2,8 @@ import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
 import { invoke } from "@tauri-apps/api/core";
 import { S3Object, useExplorerStore } from "../../store/explorerStore";
-import { Loader2, AlertCircle } from "lucide-react";
+import { AlertCircle } from "lucide-react";
+import { FusionLoading } from "../ui/fusion-logo";
 
 interface FilePreviewDialogProps {
   open: boolean;
@@ -88,7 +89,7 @@ export function FilePreviewDialog({ open, onOpenChange, object }: FilePreviewDia
         <div className="flex-1 overflow-auto min-h-[300px] flex items-center justify-center bg-gray-50 rounded-md border relative">
           {isLoading && (
             <div className="absolute inset-0 flex items-center justify-center bg-white/50 z-10">
-              <Loader2 className="h-8 w-8 animate-spin text-blue-500" />
+              <FusionLoading label="Loading preview…" />
             </div>
           )}
 

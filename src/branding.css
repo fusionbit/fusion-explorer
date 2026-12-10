@@ -1,0 +1,92 @@
+.startup-splash {
+  display: grid;
+  min-height: 100vh;
+  box-sizing: border-box;
+  place-items: center;
+  padding: 24px;
+  color: #15264d;
+  background:
+    radial-gradient(ellipse at 50% 42%, #fff 0%, transparent 55%),
+    linear-gradient(155deg, #f5f7ff, #eaf4fe);
+  font-family: Inter, Avenir, Helvetica, Arial, sans-serif;
+  text-align: center;
+}
+
+.startup-splash__content {
+  display: grid;
+  justify-items: center;
+}
+
+.startup-splash__tile {
+  display: grid;
+  place-items: center;
+  width: 102px;
+  height: 102px;
+  margin-bottom: 25px;
+  border: 1px solid #dce7fb;
+  border-radius: 28px;
+  background: linear-gradient(155deg, #fff 30%, #f1f7ff);
+  box-shadow:
+    0 15px 32px -15px rgb(32 74 171 / 42%),
+    0 0 0 9px rgb(65 120 225 / 5%),
+    0 0 0 19px rgb(65 120 225 / 3%);
+}
+
+.startup-splash h1 {
+  margin: 0;
+  font-size: clamp(25px, 5vw, 32px);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.045em;
+}
+
+.startup-splash__status {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  margin-top: 10px;
+  color: #506284;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.startup-splash__track {
+  width: 80px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: #dce7fb;
+}
+
+.startup-splash__track::after {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #2049d0, #0fa6dc);
+  content: "";
+  animation: fusion-loading-track 1.2s ease-in-out infinite alternate;
+}
+
+.fusion-logo-in-motion {
+  animation: fusion-logo-float 1.25s ease-in-out infinite;
+}
+
+@keyframes fusion-logo-float {
+  50% {
+    transform: translateY(-9%) scale(1.04);
+  }
+}
+
+@keyframes fusion-loading-track {
+  to {
+    transform: translateX(138%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fusion-logo-in-motion,
+  .startup-splash__track::after {
+    animation: none;
+  }
+}

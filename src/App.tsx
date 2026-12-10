@@ -17,6 +17,7 @@ import { TransferQueue } from "./components/transfer/TransferQueue";
 import { DownloadProgressPanel } from "./components/transfer/DownloadProgressPanel";
 import { Database, UploadCloud, ArrowUpDown, LogOut, Settings } from "lucide-react";
 import { CallbackSettingsDialog } from "./components/dialogs/CallbackSettingsDialog";
+import { FusionLogo } from "./components/ui/fusion-logo";
 import "./App.css";
 
 function AppContent() {
@@ -76,9 +77,7 @@ function AppContent() {
         <div className="h-14 flex items-center px-5 justify-between">
           {/* Brand */}
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-500 to-blue-700 flex items-center justify-center shadow-sm">
-              <Database className="w-4 h-4 text-white" />
-            </div>
+            <FusionLogo className="w-8" />
             <div className="leading-tight">
               <span className="font-bold text-base text-gray-900 tracking-tight">Fusion Explorer</span>
             </div>

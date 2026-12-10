@@ -3,6 +3,7 @@ import { formatBytes } from "../../utils/formatters";
 import { getFileIcon } from "../../utils/fileTypes";
 import { Folder } from "lucide-react";
 import { ScrollArea } from "../ui/scroll-area";
+import { FusionLoading } from "../ui/fusion-logo";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { ObjectContextMenu } from "./ObjectContextMenu";
@@ -69,11 +70,7 @@ export function FileGrid() {
   };
 
   if (isLoading && objects.length === 0) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-sm text-gray-500">
-        Loading...
-      </div>
-    );
+    return <FusionLoading label="Loading files…" />;
   }
 
   if (objects.length === 0) {
