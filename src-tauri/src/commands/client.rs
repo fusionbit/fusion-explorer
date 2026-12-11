@@ -63,16 +63,22 @@ pub async fn create_aws_client(
 pub async fn init_s3_client(
     profile: String,
     state: State<'_, S3ClientState>,
-) -> Result<(), String> {
+) -> Result<CloudCredentials, String> {
     let credentials = load_credentials(profile).await?;
     
-    let client: Arc<dyn StorageClient> = match credentials {
-        CloudCredentials::Aws { access_key_id, secret_access_key, region, endpoint_url } => {
-            let s3_client = create_aws_client(&access_key_id, &secret_access_key, &region, &endpoint_url).await?;
-            Arc::new(AwsStorage::new(s3_client))
+    let client: Arc<dyn StorageClient> = match &credentials {
+        CloudCredentials::Aws {
+            access_key_id,
+            secret_access_key,
+            region,
+            bucket_name,
+            endpoint_url,
+        } => {
+            let s3_client = create_aws_client(access_key_id, secret_access_key, region, endpoint_url).await?;
+            Arc::new(AwsStorage::new(s3_client, bucket_name.clone()))
         },
         CloudCredentials::Gcp { service_account_json } => {
-            let gcp_client = GcpStorage::new(&service_account_json).await?;
+            let gcp_client = GcpStorage::new(service_account_json).await?;
             Arc::new(gcp_client)
         }
     };
@@ -80,5 +86,5 @@ pub async fn init_s3_client(
     let mut state_client = state.client.lock().map_err(|e| e.to_string())?;
     *state_client = Some(client);
     
-    Ok(())
+    Ok(credentials)
 }

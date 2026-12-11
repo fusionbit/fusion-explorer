@@ -9,13 +9,16 @@ export function ProfileSelection() {
   const { profiles, setActiveProfile, deleteProfile } = useCredentialStore();
   const [showAddForm, setShowAddForm] = useState(false);
   const [isLoading, setIsLoading] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const handleSelect = async (profileName: string) => {
+    if (isLoading) return;
+    setError(null);
     setIsLoading(profileName);
     try {
       await setActiveProfile(profileName);
     } catch (err) {
-      console.error(err);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setIsLoading(null);
     }
@@ -23,6 +26,7 @@ export function ProfileSelection() {
 
   const handleDelete = async (e: React.MouseEvent, profileName: string) => {
     e.stopPropagation();
+    if (isLoading) return;
     if (confirm(`Are you sure you want to delete the connection profile "${profileName}"?`)) {
       await deleteProfile(profileName);
     }
@@ -72,6 +76,7 @@ export function ProfileSelection() {
           </h1>
           <Button
             onClick={() => setShowAddForm(true)}
+            disabled={!!isLoading}
             variant="outline"
             className="bg-white hover:bg-gray-50 text-gray-700 border-gray-200 shadow-sm h-9 px-4 rounded-lg"
           >
@@ -79,6 +84,10 @@ export function ProfileSelection() {
             New Connection
           </Button>
         </div>
+
+        {error && (
+          <p role="alert" className="mb-4 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 break-words">{error}</p>
+        )}
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {profiles.map((profile: ProfileSummary) => {

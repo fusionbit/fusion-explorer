@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Switch } from "../ui/switch";
 import { Label } from "../ui/label";
 
-export function Toolbar() {
+export function Toolbar({ showBucketFavorite }: { showBucketFavorite: boolean }) {
   const {
     selectedBucket,
     currentPrefix,
@@ -25,6 +25,7 @@ export function Toolbar() {
     if (!selectedBucket) return;
 
     setIsLoading(true);
+    setError(null);
     try {
       const objects = await invoke('list_objects', {
         bucket: selectedBucket,
@@ -77,14 +78,15 @@ export function Toolbar() {
       {/* ── Address / path bar ── */}
       <div className="flex-1 min-w-0 flex items-center h-8 px-1 gap-0 overflow-x-auto scrollbar-hide cursor-default select-none">
 
-        {/* Star */}
-        <button
-          onClick={() => toggleFavoriteBucket(selectedBucket)}
-          title={isFav ? "Remove from favorites" : "Add to favorites"}
-          className="shrink-0 mr-1 p-1 rounded hover:bg-gray-100 transition-colors"
-        >
-          <Star className={`w-3.5 h-3.5 transition-colors ${isFav ? "fill-yellow-400 text-yellow-400" : "text-gray-300 hover:text-yellow-400"}`} />
-        </button>
+        {showBucketFavorite && (
+          <button
+            onClick={() => toggleFavoriteBucket(selectedBucket)}
+            title={isFav ? "Remove from favorites" : "Add to favorites"}
+            className="shrink-0 mr-1 p-1 rounded hover:bg-gray-100 transition-colors"
+          >
+            <Star className={`w-3.5 h-3.5 transition-colors ${isFav ? "fill-yellow-400 text-yellow-400" : "text-gray-300 hover:text-yellow-400"}`} />
+          </button>
+        )}
 
         {/* Bucket root */}
         <button

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useCredentialStore } from "./store/credentialStore";
-import { useExplorerStore } from "./store/explorerStore";
+import { useExplorerStore, type S3Object } from "./store/explorerStore";
 import { useTransferStore } from "./store/transferStore";
 import { useTransferEvents } from "./hooks/useTransferEvents";
 import { useDragDropUpload } from "./hooks/useDragDropUpload";
@@ -21,9 +21,10 @@ import { FusionLogo } from "./components/ui/fusion-logo";
 import "./App.css";
 
 function AppContent() {
-  const { isAuthenticated, loadProfiles } = useCredentialStore();
+  const { isAuthenticated, activeProfile, credentials, loadProfiles } = useCredentialStore();
+  const bucketName = credentials?.provider === "aws" ? credentials.bucket_name : null;
   const [callbackDialogOpen, setCallbackDialogOpen] = useState(false);
-  const { selectedBucket, currentPrefix, setObjects, setIsLoading, setError, viewMode } = useExplorerStore();
+  const { selectedBucket, currentPrefix, objects, error, setObjects, setIsLoading, setError, viewMode } = useExplorerStore();
   const { toggleQueue, transfers } = useTransferStore();
 
   useTransferEvents();
@@ -42,17 +43,17 @@ function AppContent() {
     let active = true;
 
     async function loadObjects() {
-      if (!selectedBucket) return;
+      if (!isAuthenticated || !selectedBucket) return;
 
       setIsLoading(true);
       setError(null);
 
       try {
-        const objects = await invoke('list_objects', {
+        const objects = await invoke<S3Object[]>('list_objects', {
           bucket: selectedBucket,
           prefix: currentPrefix
         });
-        if (active) setObjects(objects as any);
+        if (active) setObjects(objects);
       } catch (err) {
         if (active) {
           console.error("Failed to load objects:", err);
@@ -65,7 +66,7 @@ function AppContent() {
 
     loadObjects();
     return () => { active = false; };
-  }, [selectedBucket, currentPrefix, setObjects, setIsLoading, setError]);
+  }, [isAuthenticated, selectedBucket, currentPrefix, setObjects, setIsLoading, setError]);
 
   if (!isAuthenticated) {
     return <ProfileSelection />;
@@ -105,11 +106,11 @@ function AppContent() {
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-full bg-blue-100 flex items-center justify-center shrink-0">
                 <span className="text-xs font-semibold text-blue-700 uppercase">
-                  {(useCredentialStore.getState().activeProfile ?? "?").slice(0, 2)}
+                  {(activeProfile ?? "?").slice(0, 2)}
                 </span>
               </div>
               <span className="text-sm font-medium text-gray-700 hidden sm:inline-block max-w-[120px] truncate">
-                {useCredentialStore.getState().activeProfile}
+                {activeProfile}
               </span>
             </div>
 
@@ -136,13 +137,19 @@ function AppContent() {
       </header>
 
       <div className="flex-1 flex overflow-hidden">
-        <Sidebar />
+        {!bucketName && <Sidebar key={activeProfile} />}
 
         <div className="flex-1 flex flex-col min-w-0 bg-white relative">
-          <Toolbar />
+          <Toolbar showBucketFavorite={!bucketName} />
           <ExplorerActions />
 
           <div className="flex-1 flex flex-col overflow-hidden relative">
+            {selectedBucket && error && (
+              <p role="alert" className="mx-4 mt-3 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700 break-words">
+                {error}
+              </p>
+            )}
+
             {!selectedBucket ? (
               <div className="flex-1 flex items-center justify-center">
                 <div className="text-center">
@@ -153,7 +160,7 @@ function AppContent() {
                   <p className="text-sm text-gray-500">Select a bucket from the sidebar to browse its contents</p>
                 </div>
               </div>
-            ) : (
+            ) : (!error || objects.length > 0) && (
               viewMode === 'list' ? <FileList /> : <FileGrid />
             )}
 
@@ -173,7 +180,7 @@ function AppContent() {
         </div>
       </div>
 
-      <GlobalSearch />
+      <GlobalSearch bucketName={bucketName} />
       <CallbackSettingsDialog 
         open={callbackDialogOpen} 
         onOpenChange={setCallbackDialogOpen} 

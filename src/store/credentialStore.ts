@@ -8,6 +8,7 @@ export interface AwsCredentials {
   access_key_id: string;
   secret_access_key: string;
   region?: string | null;
+  bucket_name?: string | null;
   endpoint_url?: string | null;
 }
 
@@ -74,7 +75,12 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
 
   setActiveProfile: async (profile: string) => {
     try {
-      const credentials = await invoke<CloudCredentials>('load_credentials', { profile });
+      const credentials = await invoke<CloudCredentials>('init_s3_client', { profile });
+      const explorer = useExplorerStore.getState();
+      explorer.resetSession();
+      if (credentials.provider === 'aws' && credentials.bucket_name) {
+        explorer.setSelectedBucket(credentials.bucket_name);
+      }
       set({
         activeProfile: profile,
         credentials,
@@ -101,13 +107,9 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
         set({ profiles: newProfiles });
       }
 
-      set({
-        activeProfile: profile,
-        credentials,
-        isAuthenticated: true
-      });
+      await get().setActiveProfile(profile);
     } catch (error) {
-      console.error('Failed to save profile:', error);
+      console.error('Failed to save or open profile:', error);
       throw error;
     }
   },

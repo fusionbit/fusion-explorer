@@ -19,11 +19,12 @@ const DEFAULT_COPY_PART_SIZE: i64 = 512 * 1024 * 1024;
 
 pub struct AwsStorage {
     client: Client,
+    bucket_name: Option<String>,
 }
 
 impl AwsStorage {
-    pub fn new(client: Client) -> Self {
-        Self { client }
+    pub fn new(client: Client, bucket_name: Option<String>) -> Self {
+        Self { client, bucket_name }
     }
 
     async fn copy_large_file(
@@ -144,11 +145,24 @@ fn copy_error<E: ProvideErrorMetadata>(error: SdkError<E>) -> String {
 #[async_trait]
 impl StorageClient for AwsStorage {
     async fn list_buckets(&self) -> Result<Vec<BucketInfo>, String> {
+        if let Some(bucket_name) = &self.bucket_name {
+            return Ok(vec![BucketInfo {
+                name: bucket_name.clone(),
+                creation_date: None,
+            }]);
+        }
+
         let resp = self.client
             .list_buckets()
             .send()
             .await
-            .map_err(|e| format!("Failed to list buckets: {}", e))?;
+            .map_err(|error| {
+                let reason = error.as_service_error().and_then(ProvideErrorMetadata::message);
+                match reason {
+                    Some(reason) => format!("Failed to list buckets: {reason}"),
+                    None => format!("Failed to list buckets: {error}"),
+                }
+            })?;
 
         let buckets = resp.buckets();
         
@@ -179,7 +193,13 @@ impl StorageClient for AwsStorage {
         let mut objects = Vec::new();
 
         while let Some(page) = pages.next().await {
-            let resp = page.map_err(|e| format!("Failed to list objects: {}", e))?;
+            let resp = page.map_err(|error| {
+                let reason = error.as_service_error().and_then(ProvideErrorMetadata::message);
+                match reason {
+                    Some(reason) => format!("Could not open {bucket}: {reason}"),
+                    None => format!("Could not open {bucket}: {error}"),
+                }
+            })?;
             for folder in resp.common_prefixes() {
                 if let Some(name) = folder.prefix().and_then(|path| path.strip_prefix(prefix)) {
                     objects.push(ObjectInfo {
@@ -478,5 +498,27 @@ impl StorageClient for AwsStorage {
             bytes.extend_from_slice(&chunk);
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn scoped_profile_lists_its_bucket_without_aws_discovery() {
+        let client = Client::from_conf(
+            aws_sdk_s3::Config::builder()
+                .behavior_version_latest()
+                .region(aws_config::Region::new("us-east-1"))
+                .endpoint_url("http://127.0.0.1:1")
+                .build(),
+        );
+        let storage = AwsStorage::new(client, Some("private-bucket".into()));
+
+        let buckets = storage.list_buckets().await.unwrap();
+
+        assert_eq!(buckets.len(), 1);
+        assert_eq!(buckets[0].name, "private-bucket");
     }
 }

@@ -9,6 +9,7 @@ pub enum CloudCredentials {
         access_key_id: String,
         secret_access_key: String,
         region: Option<String>,
+        bucket_name: Option<String>,
         endpoint_url: Option<String>,
     },
     #[serde(rename = "gcp")]
@@ -56,6 +57,7 @@ pub async fn load_credentials(profile: String) -> Result<CloudCredentials, Strin
             access_key_id: old.access_key_id,
             secret_access_key: old.secret_access_key,
             region: old.region,
+            bucket_name: None,
             endpoint_url: old.endpoint_url,
         })
     })?;

@@ -20,6 +20,7 @@ export function AddConnectionForm({ onCancel }: AddConnectionFormProps) {
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
   const [region, setRegion] = useState("us-east-1");
+  const [bucketName, setBucketName] = useState("");
   const [endpointUrl, setEndpointUrl] = useState("");
 
   // GCP Fields
@@ -45,6 +46,7 @@ export function AddConnectionForm({ onCancel }: AddConnectionFormProps) {
           access_key_id: accessKeyId,
           secret_access_key: secretAccessKey,
           region: region || null,
+          bucket_name: bucketName.trim() || null,
           endpoint_url: endpointUrl || null,
         });
 
@@ -136,6 +138,21 @@ export function AddConnectionForm({ onCancel }: AddConnectionFormProps) {
             </div>
 
             <div className="space-y-2">
+              <Label htmlFor="bucketName">Bucket name (optional)</Label>
+              <Input
+                id="bucketName"
+                value={bucketName}
+                onChange={(e) => setBucketName(e.target.value)}
+                autoCapitalize="none"
+                spellCheck={false}
+                aria-describedby="bucketNameHelp"
+              />
+              <p id="bucketNameHelp" className="text-xs text-gray-500">
+                Enter a bucket name to open it directly. Leave blank to discover buckets.
+              </p>
+            </div>
+
+            <div className="space-y-2">
               <Label htmlFor="endpointUrl">Custom Endpoint URL (Optional)</Label>
               <Input
                 id="endpointUrl"
@@ -185,7 +202,7 @@ export function AddConnectionForm({ onCancel }: AddConnectionFormProps) {
 
         <div className="flex gap-3 pt-4">
           {onCancel && (
-            <Button type="button" variant="outline" onClick={onCancel} className="flex-1">
+            <Button type="button" variant="outline" onClick={onCancel} className="flex-1" disabled={isLoading}>
               Cancel
             </Button>
           )}

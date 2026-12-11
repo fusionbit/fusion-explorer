@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { useExplorerStore } from "../../store/explorerStore";
-import { useCredentialStore } from "../../store/credentialStore";
+import { useExplorerStore, type S3Bucket } from "../../store/explorerStore";
 import { ScrollArea } from "../ui/scroll-area";
 import { Database, Loader2, Search, Star } from "lucide-react";
 import { Input } from "../ui/input";
@@ -16,38 +15,32 @@ export function Sidebar() {
   const {
     buckets,
     selectedBucket,
-    isLoading,
     setBuckets,
     setSelectedBucket,
-    setError,
-    setIsLoading,
     favoriteBuckets
   } = useExplorerStore();
 
-  const { isAuthenticated, activeProfile } = useCredentialStore();
   const [searchQuery, setSearchQuery] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    async function loadBuckets() {
-      if (!isAuthenticated || !activeProfile) return;
+    let active = true;
 
-      setIsLoading(true);
+    async function loadBuckets() {
       try {
-        // Initialize client first
-        await invoke('init_s3_client', { profile: activeProfile });
-        // Then list buckets
-        const fetchedBuckets = await invoke<{ name: string, creation_date: string | null }[]>('list_buckets');
-        setBuckets(fetchedBuckets);
+        const fetchedBuckets = await invoke<S3Bucket[]>('list_buckets');
+        if (active) setBuckets(fetchedBuckets);
       } catch (err) {
-        console.error("Failed to load buckets:", err);
-        setError(err instanceof Error ? err.message : String(err));
+        if (active) setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     }
 
     loadBuckets();
-  }, [isAuthenticated, activeProfile, setBuckets, setError, setIsLoading]);
+    return () => { active = false; };
+  }, [setBuckets]);
 
   const filteredBuckets = buckets.filter(bucket =>
     bucket.name.toLowerCase().includes(searchQuery.toLowerCase())
@@ -88,7 +81,11 @@ export function Sidebar() {
 
       <ScrollArea className="flex-1">
         <div className="p-2 space-y-1">
-          {buckets.length === 0 && !isLoading && (
+          {error && (
+            <p role="alert" className="text-sm text-red-700 p-2 break-words">{error}</p>
+          )}
+
+          {buckets.length === 0 && !isLoading && !error && (
             <div className="text-sm text-gray-500 p-2 text-center">
               No buckets found
             </div>

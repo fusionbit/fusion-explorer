@@ -12,7 +12,7 @@ interface SearchResult {
   last_modified: number | null;
 }
 
-export function GlobalSearch() {
+export function GlobalSearch({ bucketName }: { bucketName?: string | null }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -91,7 +91,7 @@ export function GlobalSearch() {
               autoFocus
               value={query}
               onValueChange={setQuery}
-              placeholder="Search across all buckets... (Cmd+K)" 
+              placeholder={bucketName ? `Search ${bucketName}… (Cmd+K)` : "Search across all buckets... (Cmd+K)"}
               className="flex-1 border-0 bg-transparent py-4 px-3 outline-none focus:ring-0 text-base"
             />
             {isLoading && <Loader2 className="h-5 w-5 text-gray-400 animate-spin shrink-0" />}
@@ -109,7 +109,7 @@ export function GlobalSearch() {
             
             {!query && (
               <div className="py-14 text-center text-sm text-gray-500">
-                Start typing to search across all your S3 buckets.
+                {bucketName ? `Start typing to search ${bucketName}.` : "Start typing to search across all your S3 buckets."}
               </div>
             )}
 
