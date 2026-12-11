@@ -29,14 +29,12 @@ jobs:
             target: universal-apple-darwin
             rust-targets: aarch64-apple-darwin x86_64-apple-darwin
             bundle: dmg
-            pattern: '*.dmg'
             filename: Fusion-Explorer-macOS.dmg
           - platform: Windows x64
             runner: windows-2025
             target: x86_64-pc-windows-msvc
             rust-targets: x86_64-pc-windows-msvc
             bundle: nsis
-            pattern: '*-setup.exe'
             filename: Fusion-Explorer-Windows-x64-Setup.exe
     env:
       RUSTUP_TOOLCHAIN: stable
@@ -56,22 +54,41 @@ jobs:
           read -ra targets <<< "$RUST_TARGETS"
           rustup target add "${targets[@]}"
       - run: npm ci
-      - name: Package installer
+      - name: Package macOS installer
+        if: matrix.bundle == 'dmg'
         env:
           BUILD_TARGET: ${{ matrix.target }}
-          BUNDLE: ${{ matrix.bundle }}
-          APPLE_SIGNING_IDENTITY: ${{ matrix.bundle == 'dmg' && '-' || '' }}
-          INSTALLER_PATTERN: ${{ matrix.pattern }}
+          APPLE_SIGNING_IDENTITY: '-'
           INSTALLER_NAME: ${{ matrix.filename }}
         run: |
-          npm run tauri build -- --target "$BUILD_TARGET" --bundles "$BUNDLE" --ci -- --locked
+          npm run tauri build -- --target "$BUILD_TARGET" --bundles app --ci -- --locked
+
+          app="src-tauri/target/$BUILD_TARGET/release/bundle/macos/Fusion Explorer.app"
+          lipo "$app/Contents/MacOS/fusion-explorer" -verify_arch arm64
+          lipo "$app/Contents/MacOS/fusion-explorer" -verify_arch x86_64
+          codesign --verify --deep --strict "$app"
+
+          staging_dir=$(mktemp -d)
+          trap 'rm -rf "$staging_dir"' EXIT
+          ditto "$app" "$staging_dir/Fusion Explorer.app"
+          ln -s /Applications "$staging_dir/Applications"
+
+          mkdir -p installers
+          hdiutil create -srcfolder "$staging_dir" -volname "Fusion Explorer" \
+            -fs HFS+ -format UDZO "installers/$INSTALLER_NAME"
+          hdiutil verify "installers/$INSTALLER_NAME"
+      - name: Package Windows installer
+        if: matrix.bundle == 'nsis'
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+          INSTALLER_NAME: ${{ matrix.filename }}
+        run: |
+          npm run tauri build -- --target "$BUILD_TARGET" --bundles nsis --ci -- --locked
 
           shopt -s nullglob
-          # Expand only the filename pattern inside Tauri's bundle directory.
-          # shellcheck disable=SC2206
-          installers=("src-tauri/target/$BUILD_TARGET/release/bundle/$BUNDLE/"$INSTALLER_PATTERN)
+          installers=("src-tauri/target/$BUILD_TARGET/release/bundle/nsis/"*-setup.exe)
           if [[ ${#installers[@]} -ne 1 || ! -s "${installers[0]}" ]]; then
-            echo "Expected exactly one nonempty $BUNDLE installer."
+            echo "Expected exactly one nonempty NSIS installer."
             exit 1
           fi
 
