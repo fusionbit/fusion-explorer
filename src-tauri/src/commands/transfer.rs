@@ -237,7 +237,7 @@ pub async fn download_files_as_zip(
             total,
         });
 
-        let bytes = client.get_object_bytes(&bucket, s3_key).await?;
+        let bytes = client.get_object_bytes(&bucket, s3_key, None).await?;
 
         zip_writer
             .start_file(entry_name, options)

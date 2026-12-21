@@ -62,9 +62,11 @@ pub async fn create_aws_client(
 #[tauri::command]
 pub async fn init_s3_client(
     profile: String,
+    session: String,
+    thumbnails: State<'_, super::thumbnails::Thumbnails>,
     state: State<'_, S3ClientState>,
 ) -> Result<CloudCredentials, String> {
-    let credentials = load_credentials(profile).await?;
+    let credentials = load_credentials(profile.clone()).await?;
     
     let client: Arc<dyn StorageClient> = match &credentials {
         CloudCredentials::Aws {
@@ -84,6 +86,8 @@ pub async fn init_s3_client(
     };
     
     let mut state_client = state.client.lock().map_err(|e| e.to_string())?;
+    *thumbnails.0.lock().map_err(|e| e.to_string())? =
+        Some(super::thumbnails::Session::new(session, &profile, &credentials));
     *state_client = Some(client);
     
     Ok(credentials)

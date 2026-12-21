@@ -67,3 +67,20 @@ pub async fn move_files(
     }
     Ok(failures)
 }
+
+#[tauri::command]
+pub async fn preview_bytes(
+    bucket: String,
+    key: String,
+    state: State<'_, S3ClientState>,
+) -> Result<tauri::ipc::Response, String> {
+    // Bound the actual stream even if the object grew since it was listed.
+    let client = state
+        .client
+        .lock()
+        .map_err(|e| e.to_string())?
+        .clone()
+        .ok_or("Storage client not initialized.")?;
+    let bytes = client.get_object_bytes(&bucket, &key, Some(8 * 1024 * 1024)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}

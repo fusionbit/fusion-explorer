@@ -5,6 +5,6 @@ pub mod objects;
 pub mod transfer;
 pub mod rename;
 pub mod presigned;
-pub mod search;
 pub mod callback;
 pub mod upload_paths;
+pub mod thumbnails;

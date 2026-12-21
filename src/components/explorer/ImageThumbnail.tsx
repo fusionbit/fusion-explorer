@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { useState, useEffect, useRef } from "react";
 import { S3Object, useExplorerStore } from "../../store/explorerStore";
 import { Image as ImageIcon, Loader2 } from "lucide-react";
+import { thumbnailBlob, previewLimit, queueThumbnail } from "../../lib/storageReads";
 
 interface ImageThumbnailProps {
   object: S3Object;
@@ -9,72 +9,55 @@ interface ImageThumbnailProps {
 }
 
 export function ImageThumbnail({ object, className }: ImageThumbnailProps) {
-  const { selectedBucket, currentPrefix, loadPreviews } = useExplorerStore();
+  const { selectedBucket, currentPrefix } = useExplorerStore();
+  const target = useRef<HTMLSpanElement>(null);
   const [url, setUrl] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState(false);
-
-  const isImage = () => {
-    if (object.is_folder) return false;
-    const ext = object.key.split('.').pop()?.toLowerCase() || '';
-    return ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg'].includes(ext);
-  };
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    let isMounted = true;
+    setUrl(null);
+    setLoading(false);
+    if (!target.current || !selectedBucket || object.size > previewLimit) return;
 
-    async function loadThumbnail() {
-      if (!loadPreviews || !isImage() || !selectedBucket) {
-        setUrl(null);
-        return;
-      }
-
-      setIsLoading(true);
-      setError(false);
-
-      try {
-        const presignedUrl = await invoke<string>("generate_presigned_url", {
-          bucket: selectedBucket,
-          key: currentPrefix + object.key,
-          expiresInSecs: 3600 // 1 hour
-        });
-        
-        if (isMounted) {
-          setUrl(presignedUrl);
-        }
-      } catch (err) {
-        console.error("Failed to load thumbnail:", err);
-        if (isMounted) setError(true);
-      } finally {
-        if (isMounted) setIsLoading(false);
-      }
-    }
-
-    loadThumbnail();
-
-    return () => {
-      isMounted = false;
+    let cancel: (() => void) | undefined;
+    let version = 0;
+    let localUrl: string | undefined;
+    const release = () => {
+      cancel?.();
+      version++;
+      if (localUrl) URL.revokeObjectURL(localUrl);
+      localUrl = undefined;
     };
-  }, [object.key, selectedBucket, currentPrefix, loadPreviews]);
-
-  if (!loadPreviews || !isImage()) {
-    return <ImageIcon className={className} />;
-  }
-
-  if (isLoading) {
-    return <Loader2 className={`animate-spin ${className}`} />;
-  }
-
-  if (error || !url) {
-    return <ImageIcon className={className} />;
-  }
+    const observer = new IntersectionObserver(([entry]) => {
+      release();
+      setUrl(null);
+      setLoading(entry.isIntersecting);
+      if (!entry.isIntersecting) return;
+      const request = version;
+      cancel = queueThumbnail(() => thumbnailBlob(selectedBucket, currentPrefix, object)
+        .then(blob => {
+          if (request !== version) return;
+          localUrl = URL.createObjectURL(blob);
+          setUrl(localUrl);
+        })
+        .catch(() => { /* Keep the image icon on read failure. */ })
+        .finally(() => {
+          if (request === version) setLoading(false);
+        }));
+    });
+    observer.observe(target.current);
+    return () => {
+      observer.disconnect();
+      release();
+    };
+  }, [object, selectedBucket, currentPrefix]);
 
   return (
-    <img 
-      src={url} 
-      alt={object.key} 
-      className={`object-cover ${className}`}
-      onError={() => setError(true)}
-    />
+    <span ref={target} className="flex items-center justify-center w-full h-full"
+      title={object.size > previewLimit ? "Open Preview to load this large image" : undefined}>
+      {loading ? <Loader2 className="animate-spin" /> : url ? (
+        <img src={url} alt={object.key} className={className} onError={() => setUrl(null)} />
+      ) : <ImageIcon className={className} />}
+    </span>
   );
 }

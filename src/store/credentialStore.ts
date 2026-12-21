@@ -1,3 +1,4 @@
+import { setThumbnailSession } from "../lib/thumbnail";
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { useExplorerStore } from './explorerStore';
@@ -75,9 +76,11 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
 
   setActiveProfile: async (profile: string) => {
     try {
-      const credentials = await invoke<CloudCredentials>('init_s3_client', { profile });
+      const session = crypto.getRandomValues(new Uint32Array(4)).join("-");
+      const credentials = await invoke<CloudCredentials>('init_s3_client', { profile, session });
       const explorer = useExplorerStore.getState();
       explorer.resetSession();
+      setThumbnailSession(session);
       if (credentials.provider === 'aws' && credentials.bucket_name) {
         explorer.setSelectedBucket(credentials.bucket_name);
       }
@@ -117,6 +120,7 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
   deleteProfile: async (profile: string) => {
     try {
       await invoke('delete_credentials', { profile });
+      if (get().activeProfile === profile) useExplorerStore.getState().resetSession();
       const newProfiles = get().profiles.filter(p => p.name !== profile);
       saveStoredProfiles(newProfiles);
 

@@ -1,7 +1,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { sep } from "@tauri-apps/api/path";
 import { useCredentialStore, type CloudCredentials } from "../store/credentialStore";
-import { useExplorerStore, type S3Object } from "../store/explorerStore";
+import { refreshAfterWrite } from "../store/explorerStore";
 import { useTransferStore } from "../store/transferStore";
 
 interface UploadDestination {
@@ -20,8 +20,6 @@ type UploadEntry = { relativePath: string } & (
   | { kind: "emptyFolder" }
   | { kind: "failed"; error: string }
 );
-
-let latestRefresh = 0;
 
 export async function uploadFiles(paths: string[], { bucket, prefix, credentials }: UploadDestination) {
   const isSameConnection = () => useCredentialStore.getState().credentials === credentials;
@@ -95,20 +93,5 @@ export async function uploadFiles(paths: string[], { bucket, prefix, credentials
     }
   }
 
-  const isCurrentFolder = () => {
-    const state = useExplorerStore.getState();
-    return isSameConnection() && state.selectedBucket === bucket && state.currentPrefix === prefix;
-  };
-
-  if (!uploaded || !isCurrentFolder()) return;
-
-  const refresh = ++latestRefresh;
-  try {
-    const objects = await invoke<S3Object[]>("list_objects", { bucket, prefix });
-    if (refresh === latestRefresh && isCurrentFolder()) useExplorerStore.getState().setObjects(objects);
-  } catch (err) {
-    if (refresh === latestRefresh && isCurrentFolder()) {
-      useExplorerStore.getState().setError(err instanceof Error ? err.message : String(err));
-    }
-  }
+  if (uploaded && isSameConnection()) await refreshAfterWrite(bucket);
 }

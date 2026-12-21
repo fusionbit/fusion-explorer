@@ -1,3 +1,4 @@
+import { invalidateListings, listObjects, resetReads } from "../lib/storageReads.ts";
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
@@ -31,7 +32,7 @@ interface ExplorerState {
   setBuckets: (buckets: S3Bucket[]) => void;
   setSelectedBucket: (bucket: string | null) => void;
   setCurrentPrefix: (prefix: string) => void;
-  setObjects: (objects: S3Object[]) => void;
+  loadFolder: (refresh?: boolean) => Promise<void>;
   setIsLoading: (loading: boolean) => void;
   setError: (error: string | null) => void;
   setViewMode: (mode: 'list' | 'grid') => void;
@@ -46,6 +47,8 @@ interface ExplorerState {
   navigateUp: () => void;
   resetSession: () => void;
 }
+
+let latestLoad = 0;
 
 export const useExplorerStore = create<ExplorerState>()(
   persist(
@@ -63,20 +66,33 @@ export const useExplorerStore = create<ExplorerState>()(
       loadPreviews: false,
 
       setBuckets: (buckets) => set({ buckets }),
-      setSelectedBucket: (bucket) => set({
+      setSelectedBucket: (bucket) => set((state) => ({
         selectedBucket: bucket,
         currentPrefix: '',
-        objects: [],
+        objects: state.selectedBucket === bucket && !state.currentPrefix ? state.objects : [],
         selectedObjects: new Set(),
         searchQuery: ''
-      }),
+      })),
       setCurrentPrefix: (prefix) => set((state) => ({
         currentPrefix: prefix,
         objects: prefix === state.currentPrefix ? state.objects : [],
         selectedObjects: new Set(),
         searchQuery: ''
       })),
-      setObjects: (objects) => set({ objects }),
+      loadFolder: async (refresh = false) => {
+        const { selectedBucket: bucket, currentPrefix: prefix } = get();
+        if (!bucket) return;
+        const request = ++latestLoad;
+        const current = () => request === latestLoad && get().selectedBucket === bucket && get().currentPrefix === prefix;
+        if (refresh) invalidateListings(bucket, prefix);
+        set({ isLoading: true, error: null });
+        try {
+          const objects = await listObjects(bucket, prefix);
+          if (current()) set({ objects, isLoading: false });
+        } catch (error) {
+          if (current()) set({ error: error instanceof Error ? error.message : String(error), isLoading: false });
+        }
+      },
       setIsLoading: (isLoading) => set({ isLoading }),
       setError: (error) => set({ error }),
       setViewMode: (viewMode) => set({ viewMode }),
@@ -114,16 +130,20 @@ export const useExplorerStore = create<ExplorerState>()(
         set({ selectedObjects: new Set() });
       },
 
-      resetSession: () => set({
-        buckets: [],
-        selectedBucket: null,
-        currentPrefix: '',
-        objects: [],
-        selectedObjects: new Set(),
-        searchQuery: '',
-        error: null,
-        isLoading: false,
-      }),
+      resetSession: () => {
+        latestLoad++;
+        resetReads();
+        set({
+          buckets: [],
+          selectedBucket: null,
+          currentPrefix: '',
+          objects: [],
+          selectedObjects: new Set(),
+          searchQuery: '',
+          error: null,
+          isLoading: false,
+        });
+      },
 
       navigateUp: () => {
         const { currentPrefix } = get();
@@ -150,3 +170,10 @@ export const useExplorerStore = create<ExplorerState>()(
     }
   )
 );
+
+export async function refreshAfterWrite(bucket: string | null) {
+  if (!bucket) return;
+  invalidateListings(bucket);
+  const state = useExplorerStore.getState();
+  if (state.selectedBucket === bucket) await state.loadFolder();
+}

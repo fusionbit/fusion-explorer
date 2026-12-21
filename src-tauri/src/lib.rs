@@ -10,6 +10,7 @@ fn greet(name: &str) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(commands::thumbnails::Thumbnails::default())
         .manage(commands::client::S3ClientState::new())
         .manage(commands::transfer::DownloadCancelFlag::new())
         .plugin(tauri_plugin_opener::init())
@@ -18,12 +19,17 @@ pub fn run() {
         .plugin(tauri_plugin_shell::init())
         .invoke_handler(tauri::generate_handler![
             greet,
+            commands::thumbnails::read_thumbnail,
+            commands::thumbnails::save_thumbnail,
+            commands::thumbnails::clear_thumbnails,
+            commands::thumbnails::end_thumbnail_session,
             commands::auth::save_credentials,
             commands::auth::load_credentials,
             commands::auth::delete_credentials,
             commands::client::init_s3_client,
             commands::buckets::list_buckets,
             commands::objects::list_objects,
+            commands::objects::preview_bytes,
             commands::objects::move_files,
             commands::upload_paths::prepare_uploads,
             commands::transfer::upload_file,
@@ -34,7 +40,6 @@ pub fn run() {
             commands::transfer::download_files_as_zip,
             commands::rename::rename_object,
             commands::presigned::generate_presigned_url,
-            commands::search::search_objects,
             commands::callback::save_callback_config,
             commands::callback::load_callback_config,
             commands::callback::delete_callback_config

@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import { useCredentialStore } from "./store/credentialStore";
-import { useExplorerStore, type S3Object } from "./store/explorerStore";
+import { useExplorerStore } from "./store/explorerStore";
 import { useTransferStore } from "./store/transferStore";
 import { useTransferEvents } from "./hooks/useTransferEvents";
 import { useDragDropUpload } from "./hooks/useDragDropUpload";
 import { useCallbackEvents } from "./hooks/useCallbackEvents";
-import { invoke } from "@tauri-apps/api/core";
 import { ProfileSelection } from "./components/auth/ProfileSelection";
 import { Sidebar } from "./components/layout/Sidebar";
 import { Toolbar } from "./components/layout/Toolbar";
@@ -24,7 +23,7 @@ function AppContent() {
   const { isAuthenticated, activeProfile, credentials, loadProfiles } = useCredentialStore();
   const bucketName = credentials?.provider === "aws" ? credentials.bucket_name : null;
   const [callbackDialogOpen, setCallbackDialogOpen] = useState(false);
-  const { selectedBucket, currentPrefix, objects, error, setObjects, setIsLoading, setError, viewMode } = useExplorerStore();
+  const { selectedBucket, currentPrefix, objects, error, loadFolder, viewMode } = useExplorerStore();
   const { toggleQueue, transfers } = useTransferStore();
 
   useTransferEvents();
@@ -40,33 +39,8 @@ function AppContent() {
   }, [loadProfiles]);
 
   useEffect(() => {
-    let active = true;
-
-    async function loadObjects() {
-      if (!isAuthenticated || !selectedBucket) return;
-
-      setIsLoading(true);
-      setError(null);
-
-      try {
-        const objects = await invoke<S3Object[]>('list_objects', {
-          bucket: selectedBucket,
-          prefix: currentPrefix
-        });
-        if (active) setObjects(objects);
-      } catch (err) {
-        if (active) {
-          console.error("Failed to load objects:", err);
-          setError(err instanceof Error ? err.message : String(err));
-        }
-      } finally {
-        if (active) setIsLoading(false);
-      }
-    }
-
-    loadObjects();
-    return () => { active = false; };
-  }, [isAuthenticated, selectedBucket, currentPrefix, setObjects, setIsLoading, setError]);
+    if (isAuthenticated && selectedBucket) void loadFolder();
+  }, [isAuthenticated, selectedBucket, currentPrefix, loadFolder]);
 
   if (!isAuthenticated) {
     return <ProfileSelection />;

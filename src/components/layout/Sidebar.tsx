@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
-import { useExplorerStore, type S3Bucket } from "../../store/explorerStore";
+import { listBuckets } from "../../lib/storageReads";
+import { useExplorerStore } from "../../store/explorerStore";
 import { ScrollArea } from "../ui/scroll-area";
 import { Database, Loader2, Search, Star } from "lucide-react";
 import { Input } from "../ui/input";
@@ -29,7 +29,7 @@ export function Sidebar() {
 
     async function loadBuckets() {
       try {
-        const fetchedBuckets = await invoke<S3Bucket[]>('list_buckets');
+        const fetchedBuckets = await listBuckets();
         if (active) setBuckets(fetchedBuckets);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : String(err));

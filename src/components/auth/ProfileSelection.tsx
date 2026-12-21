@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { useCredentialStore, ProfileSummary } from "../../store/credentialStore";
 import { Button } from "../ui/button";
@@ -10,6 +11,18 @@ export function ProfileSelection() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [isLoading, setIsLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const [cacheStatus, setCacheStatus] = useState("");
+
+  const clearThumbnails = async () => {
+    setCacheStatus("Clearing…");
+    try {
+      await invoke("clear_thumbnails");
+      setCacheStatus("Thumbnail cache cleared.");
+    } catch {
+      setCacheStatus("Could not clear the thumbnail cache.");
+    }
+  };
 
   const handleSelect = async (profileName: string) => {
     if (isLoading) return;
@@ -136,6 +149,16 @@ export function ProfileSelection() {
               </div>
             );
           })}
+        </div>
+        <div className="mt-6 flex items-center gap-3 text-xs text-gray-500">
+          <button type="button" disabled={!!isLoading || cacheStatus === "Clearing…"}
+            className="flex items-center gap-1.5 hover:text-gray-800 disabled:opacity-50"
+            title="Remove saved thumbnails for all profiles on this device"
+            onClick={clearThumbnails}>
+            <Trash2 className="h-3.5 w-3.5" />
+            Clear thumbnail cache
+          </button>
+          <span role="status">{cacheStatus}</span>
         </div>
       </div>
     </div>

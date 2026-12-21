@@ -66,10 +66,18 @@ pub async fn load_credentials(profile: String) -> Result<CloudCredentials, Strin
 }
 
 #[tauri::command]
-pub async fn delete_credentials(profile: String) -> Result<(), String> {
+pub async fn delete_credentials(
+    profile: String,
+    app: tauri::AppHandle,
+    thumbnails: tauri::State<'_, super::thumbnails::Thumbnails>,
+) -> Result<(), String> {
     let entry = Entry::new("aws-s3-explorer", &profile)
         .map_err(|e| format!("Failed to access keyring: {}", e))?;
 
+    // A cache I/O error must never block removal of stored credentials.
+    if super::thumbnails::remove_profile(&app, &thumbnails, &profile).is_err() {
+        eprintln!("Unable to remove cached thumbnails for the deleted profile");
+    }
     entry.delete_credential()
         .map_err(|e| format!("Failed to delete credentials from keyring: {}", e))?;
 

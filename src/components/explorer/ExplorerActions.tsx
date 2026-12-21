@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open, save, confirm } from "@tauri-apps/plugin-dialog";
-import { useExplorerStore } from "../../store/explorerStore";
+import { refreshAfterWrite, useExplorerStore } from "../../store/explorerStore";
 import { useDownloadProgressStore } from "../../store/downloadProgressStore";
 import { useCredentialStore } from "../../store/credentialStore";
 import { uploadFiles } from "../../lib/uploadFiles";
@@ -43,21 +43,7 @@ export function ExplorerActions() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const handleRefresh = async () => {
-    if (!selectedBucket) return;
-    setIsLoading(true);
-    try {
-      const newObjects = await invoke('list_objects', {
-        bucket: selectedBucket,
-        prefix: currentPrefix
-      });
-      useExplorerStore.getState().setObjects(newObjects as any);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const handleRefresh = () => refreshAfterWrite(selectedBucket);
 
   const handleUpload = async () => {
     if (!selectedBucket) return;
@@ -161,6 +147,7 @@ export function ExplorerActions() {
   const handleMoved = (destination: string, files: string[], failures: MoveFailure[]) => {
     if (useCredentialStore.getState().credentials !== credentials) return;
 
+    void handleRefresh();
     const failedFiles = new Set(failures.map((file) => file.key));
     const movedFiles = new Set(files.filter((key) => !failedFiles.has(key)));
     setMoveResult({ path: `${selectedBucket}/${destination}`, moved: movedFiles.size, failures });

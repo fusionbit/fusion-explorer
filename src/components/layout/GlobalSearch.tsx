@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
 import { Command } from "cmdk";
-import { invoke } from "@tauri-apps/api/core";
+import { listBuckets, listObjects } from "../../lib/storageReads";
 import { Search, Loader2, File, Database, X } from "lucide-react";
 import { useExplorerStore } from "../../store/explorerStore";
 import { formatBytes, formatDate } from "../../utils/formatters";
@@ -9,7 +9,7 @@ interface SearchResult {
   bucket: string;
   key: string;
   size: number;
-  last_modified: number | null;
+  last_modified: string;
 }
 
 export function GlobalSearch({ bucketName }: { bucketName?: string | null }) {
@@ -40,6 +40,7 @@ export function GlobalSearch({ bucketName }: { bucketName?: string | null }) {
   }, [open]);
 
   useEffect(() => {
+    let active = true;
     const timer = setTimeout(async () => {
       if (!query.trim()) {
         setResults([]);
@@ -49,20 +50,32 @@ export function GlobalSearch({ bucketName }: { bucketName?: string | null }) {
 
       setIsLoading(true);
       try {
-        const searchResults = await invoke<SearchResult[]>("search_objects", {
-          searchQuery: query
-        });
-        setResults(searchResults);
+        const targets = bucketName ? [{ name: bucketName }] : await listBuckets();
+        const needle = query.toLowerCase();
+        const matches: SearchResult[] = [];
+        // Reuse the same root pages as navigation. Limit concurrent bucket reads.
+        for (let i = 0; active && i < targets.length; i += 6) {
+          const pages = await Promise.all(targets.slice(i, i + 6).map(async ({ name }) => {
+            const rows = await listObjects(name, "").catch(() => []);
+            return rows.filter(row => row.key.toLowerCase().includes(needle))
+              .map(row => ({ ...row, bucket: name }));
+          }));
+          for (const page of pages) matches.push(...page);
+        }
+        if (active) setResults(matches);
       } catch (err) {
         console.error("Search failed:", err);
-        setResults([]);
+        if (active) setResults([]);
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     }, 500);
 
-    return () => clearTimeout(timer);
-  }, [query]);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [query, bucketName]);
 
   const handleSelect = (result: SearchResult) => {
     const parts = result.key.split('/');

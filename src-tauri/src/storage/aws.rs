@@ -484,7 +484,7 @@ impl StorageClient for AwsStorage {
         Ok(keys)
     }
 
-    async fn get_object_bytes(&self, bucket: &str, key: &str) -> Result<Vec<u8>, String> {
+    async fn get_object_bytes(&self, bucket: &str, key: &str, limit: Option<usize>) -> Result<Vec<u8>, String> {
         let mut resp = self.client
             .get_object()
             .bucket(bucket)
@@ -495,6 +495,9 @@ impl StorageClient for AwsStorage {
 
         let mut bytes = Vec::new();
         while let Some(chunk) = resp.body.try_next().await.map_err(|e| format!("Failed to read stream: {}", e))? {
+            if limit.is_some_and(|max| bytes.len() + chunk.len() > max) {
+                return Err("File exceeds the preview limit. Refresh the folder.".into());
+            }
             bytes.extend_from_slice(&chunk);
         }
         Ok(bytes)

@@ -57,7 +57,7 @@ pub trait StorageClient: Send + Sync {
     
     async fn generate_presigned_url(&self, bucket: &str, key: &str, expires_in_secs: u32) -> Result<String, String>;
 
-    async fn get_object_bytes(&self, bucket: &str, key: &str) -> Result<Vec<u8>, String>;
+    async fn get_object_bytes(&self, bucket: &str, key: &str, limit: Option<usize>) -> Result<Vec<u8>, String>;
 
     async fn list_objects_recursive(&self, bucket: &str, prefix: &str) -> Result<Vec<String>, String>;
 }

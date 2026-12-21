@@ -541,7 +541,7 @@ impl StorageClient for GcpStorage {
         Ok(keys)
     }
 
-    async fn get_object_bytes(&self, bucket: &str, key: &str) -> Result<Vec<u8>, String> {
+    async fn get_object_bytes(&self, bucket: &str, key: &str, limit: Option<usize>) -> Result<Vec<u8>, String> {
         let url = format!(
             "https://storage.googleapis.com/storage/v1/b/{}/o/{}?alt=media",
             bucket,
@@ -550,7 +550,7 @@ impl StorageClient for GcpStorage {
 
         let token = self.get_token().await?;
 
-        let resp = self.client
+        let mut resp = self.client
             .get(&url)
             .bearer_auth(&token)
             .send()
@@ -561,9 +561,13 @@ impl StorageClient for GcpStorage {
             return Err(format!("Failed to get object: HTTP {}", resp.status()));
         }
 
-        resp.bytes()
-            .await
-            .map(|b| b.to_vec())
-            .map_err(|e| format!("Failed to read object bytes: {}", e))
+        let mut bytes = Vec::new();
+        while let Some(chunk) = resp.chunk().await.map_err(|e| format!("Failed to read object bytes: {e}"))? {
+            if limit.is_some_and(|max| bytes.len() + chunk.len() > max) {
+                return Err("File exceeds the preview limit. Refresh the folder.".into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok(bytes)
     }
 }

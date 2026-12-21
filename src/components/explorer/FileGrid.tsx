@@ -1,4 +1,4 @@
-import { useExplorerStore, S3Object } from "../../store/explorerStore";
+import { refreshAfterWrite, useExplorerStore, S3Object } from "../../store/explorerStore";
 import { formatBytes } from "../../utils/formatters";
 import { getFileIcon } from "../../utils/fileTypes";
 import { Folder } from "lucide-react";
@@ -7,7 +7,6 @@ import { FusionLoading } from "../ui/fusion-logo";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { ObjectContextMenu } from "./ObjectContextMenu";
-import { invoke } from "@tauri-apps/api/core";
 import { ImageThumbnail } from "./ImageThumbnail";
 
 function cn(...inputs: ClassValue[]) {
@@ -24,26 +23,13 @@ export function FileGrid() {
     toggleObjectSelection,
     clearSelection,
     selectedBucket,
-    setObjects,
-    setError,
     searchQuery,
     loadPreviews
   } = useExplorerStore();
 
   const hasSelection = selectedObjects.size > 0;
 
-  const handleRefresh = async () => {
-    if (!selectedBucket) return;
-    try {
-      const newObjects = await invoke('list_objects', {
-        bucket: selectedBucket,
-        prefix: currentPrefix
-      });
-      setObjects(newObjects as any);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const handleRefresh = () => refreshAfterWrite(selectedBucket);
 
   const handleDoubleClick = (obj: S3Object) => {
     if (obj.is_folder) {

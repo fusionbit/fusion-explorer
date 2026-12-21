@@ -1,3 +1,4 @@
+import { listObjects } from "../../lib/storageReads";
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { ArrowUp, ChevronRight, Folder, FolderInput } from "lucide-react";
@@ -75,7 +76,7 @@ function MoveDestination({
 
   useEffect(() => {
     let active = true;
-    invoke<S3Object[]>("list_objects", { bucket, prefix: destination, foldersOnly: true })
+    listObjects(bucket, destination, true)
       .then((folders) => {
         if (active) setListing({ prefix: destination, folders });
       })

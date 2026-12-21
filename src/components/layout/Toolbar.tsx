@@ -1,6 +1,5 @@
 import { useExplorerStore } from "../../store/explorerStore";
 import { ChevronRight, Home, ArrowUp, RefreshCw, LayoutGrid, List as ListIcon, Star, Image as ImageIcon } from "lucide-react";
-import { invoke } from "@tauri-apps/api/core";
 import { Switch } from "../ui/switch";
 import { Label } from "../ui/label";
 
@@ -10,9 +9,7 @@ export function Toolbar({ showBucketFavorite }: { showBucketFavorite: boolean })
     currentPrefix,
     setCurrentPrefix,
     navigateUp,
-    setIsLoading,
-    setObjects,
-    setError,
+    loadFolder,
     viewMode,
     setViewMode,
     favoriteBuckets,
@@ -21,23 +18,7 @@ export function Toolbar({ showBucketFavorite }: { showBucketFavorite: boolean })
     setLoadPreviews
   } = useExplorerStore();
 
-  const handleRefresh = async () => {
-    if (!selectedBucket) return;
-
-    setIsLoading(true);
-    setError(null);
-    try {
-      const objects = await invoke('list_objects', {
-        bucket: selectedBucket,
-        prefix: currentPrefix
-      });
-      setObjects(objects as any);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  const handleRefresh = () => loadFolder(true);
 
   if (!selectedBucket) {
     return (

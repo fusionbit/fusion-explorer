@@ -1,3 +1,4 @@
+import { previewBlob, previewLimit } from "../../lib/storageReads";
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "../ui/dialog";
 import { invoke } from "@tauri-apps/api/core";
@@ -42,34 +43,51 @@ export function FilePreviewDialog({ open, onOpenChange, object }: FilePreviewDia
       return;
     }
 
-    async function fetchPreview() {
+    let active = true;
+    let localUrl: string | undefined;
+    async function fetchPreview(bucket: string, file: S3Object) {
       setIsLoading(true);
       setError(null);
+      setUrl(null);
+      setTextContent(null);
       try {
-        // Generate a 1-hour presigned URL
-        const presignedUrl = await invoke<string>("generate_presigned_url", {
-          bucket: selectedBucket,
-          key: currentPrefix + object!.key,
-          expiresInSecs: 3600
-        });
-        
-        setUrl(presignedUrl);
-
-        if (type === 'text') {
-          const response = await fetch(presignedUrl);
-          if (!response.ok) throw new Error("Failed to fetch text content");
-          const text = await response.text();
-          setTextContent(text);
+        if ((type === "image" || type === "text") && file.size <= previewLimit) {
+          const blob = await previewBlob(bucket, currentPrefix, file);
+          if (!active) return;
+          if (type === "text") {
+            const text = await blob.text();
+            if (active) setTextContent(text);
+          } else {
+            localUrl = URL.createObjectURL(blob);
+            setUrl(localUrl);
+          }
+          return;
         }
 
+        const signedUrl = await invoke<string>("generate_presigned_url", {
+          bucket, key: currentPrefix + file.key, expiresInSecs: 3600
+        });
+        if (!active) return;
+        if (type === "text") {
+          const response = await fetch(signedUrl);
+          if (!response.ok) throw new Error("Failed to fetch text content");
+          const text = await response.text();
+          if (active) setTextContent(text);
+        } else {
+          setUrl(signedUrl);
+        }
       } catch (err) {
-        setError(err instanceof Error ? err.message : String(err));
+        if (active) setError(err instanceof Error ? err.message : String(err));
       } finally {
-        setIsLoading(false);
+        if (active) setIsLoading(false);
       }
     }
 
-    fetchPreview();
+    fetchPreview(selectedBucket, object);
+    return () => {
+      active = false;
+      if (localUrl) URL.revokeObjectURL(localUrl);
+    };
   }, [open, object, selectedBucket, currentPrefix]);
 
   if (!object) return null;
@@ -100,22 +118,22 @@ export function FilePreviewDialog({ open, onOpenChange, object }: FilePreviewDia
             </div>
           )}
 
-          {!isLoading && !error && url && (
+          {!isLoading && !error && (url || textContent !== null) && (
             <div className="w-full h-full flex items-center justify-center p-4">
               {fileType === 'image' && (
-                <img src={url} alt={object.key} className="max-w-full max-h-full object-contain" />
+                <img src={url ?? undefined} alt={object.key} className="max-w-full max-h-full object-contain" />
               )}
               
               {fileType === 'video' && (
-                <video src={url} controls className="max-w-full max-h-full" />
+                <video src={url ?? undefined} controls className="max-w-full max-h-full" />
               )}
               
               {fileType === 'audio' && (
-                <audio src={url} controls className="w-full max-w-md" />
+                <audio src={url ?? undefined} controls className="w-full max-w-md" />
               )}
               
               {fileType === 'pdf' && (
-                <iframe src={url} className="w-full h-[70vh] border-0" title={object.key} />
+                <iframe src={url ?? undefined} className="w-full h-[70vh] border-0" title={object.key} />
               )}
 
               {fileType === 'text' && textContent !== null && (
