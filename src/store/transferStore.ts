@@ -3,11 +3,12 @@ import { create } from 'zustand';
 export interface TransferItem {
   id: string;
   fileName: string;
-  type: 'upload' | 'download';
+  type: 'upload' | 'download' | 'copy' | 'move' | 'clone';
   status: 'pending' | 'in_progress' | 'completed' | 'failed';
   loaded: number;
   total: number;
   error?: string;
+  detail?: string;
   timestamp: number;
 }
 

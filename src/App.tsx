@@ -17,6 +17,7 @@ import { DownloadProgressPanel } from "./components/transfer/DownloadProgressPan
 import { Database, UploadCloud, ArrowUpDown, LogOut, Settings } from "lucide-react";
 import { CallbackSettingsDialog } from "./components/dialogs/CallbackSettingsDialog";
 import { FusionLogo } from "./components/ui/fusion-logo";
+import { LocalExplorer, LocalTransferDialog, useLocalDrives, type LocalDrive, type LocalTransferRequest } from "./components/local/LocalExplorer";
 import "./App.css";
 
 function AppContent() {
@@ -25,6 +26,12 @@ function AppContent() {
   const [callbackDialogOpen, setCallbackDialogOpen] = useState(false);
   const { selectedBucket, currentPrefix, objects, error, loadFolder, viewMode } = useExplorerStore();
   const { toggleQueue, transfers } = useTransferStore();
+  const [localDrive, setLocalDrive] = useState<LocalDrive | null>(null);
+  const [localRequest, setLocalRequest] = useState<LocalTransferRequest | null>(null);
+  const { drives, detected, error: driveError, dismiss } = useLocalDrives(isAuthenticated);
+  const localActive = !selectedBucket && localDrive && drives.find(drive => drive.path === localDrive.path);
+  const request = localRequest || (detected[0] ? { drive: detected[0], paths: [], mode: "clone" as const, detected: true } : null);
+  const localTransferRunning = Object.values(transfers).some(item => ["move", "copy", "clone"].includes(item.type) && ["pending", "in_progress"].includes(item.status));
 
   useTransferEvents();
   useCallbackEvents();
@@ -41,6 +48,11 @@ function AppContent() {
   useEffect(() => {
     if (isAuthenticated && selectedBucket) void loadFolder();
   }, [isAuthenticated, selectedBucket, currentPrefix, loadFolder]);
+
+  useEffect(() => {
+    if (selectedBucket) setLocalDrive(null);
+    if (!isAuthenticated) { setLocalDrive(null); setLocalRequest(null); }
+  }, [selectedBucket, isAuthenticated]);
 
   if (!isAuthenticated) {
     return <ProfileSelection />;
@@ -99,6 +111,7 @@ function AppContent() {
 
             {/* Logout */}
             <button
+              disabled={localTransferRunning}
               onClick={() => useCredentialStore.getState().logout()}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-sm font-medium text-gray-500 hover:bg-red-50 hover:text-red-600 transition-colors"
               title="Logout"
@@ -111,11 +124,10 @@ function AppContent() {
       </header>
 
       <div className="flex-1 flex overflow-hidden">
-        {!bucketName && <Sidebar key={activeProfile} />}
+        <Sidebar key={activeProfile} drives={drives} localPath={localActive ? localActive.path : undefined} driveError={driveError} onSelectDrive={drive => { useExplorerStore.getState().setSelectedBucket(null); setLocalDrive(drive); }} />
 
         <div className="flex-1 flex flex-col min-w-0 bg-white relative">
-          <Toolbar showBucketFavorite={!bucketName} />
-          <ExplorerActions />
+          {!localActive && <><Toolbar showBucketFavorite={!bucketName} /><ExplorerActions /></>}
 
           <div className="flex-1 flex flex-col overflow-hidden relative">
             {selectedBucket && error && (
@@ -124,14 +136,14 @@ function AppContent() {
               </p>
             )}
 
-            {!selectedBucket ? (
+            {localActive ? <LocalExplorer key={localActive.path} drive={localActive} onTransfer={setLocalRequest} /> : !selectedBucket ? (
               <div className="flex-1 flex items-center justify-center">
                 <div className="text-center">
                   <div className="w-16 h-16 bg-blue-50 rounded-full flex items-center justify-center mx-auto mb-4">
                     <Database className="w-8 h-8 text-blue-500" />
                   </div>
-                  <h3 className="text-lg font-medium text-gray-900 mb-1">No Bucket Selected</h3>
-                  <p className="text-sm text-gray-500">Select a bucket from the sidebar to browse its contents</p>
+                  <h3 className="text-lg font-medium text-gray-900 mb-1">Select a drive</h3>
+                  <p className="text-sm text-gray-500">Choose a local drive or cloud bucket from the sidebar</p>
                 </div>
               </div>
             ) : (!error || objects.length > 0) && (
@@ -155,6 +167,7 @@ function AppContent() {
       </div>
 
       <GlobalSearch bucketName={bucketName} />
+      {request && <LocalTransferDialog key={request.drive.path + request.mode} request={request} onClose={() => { if (localRequest) setLocalRequest(null); else dismiss(); }} />}
       <CallbackSettingsDialog 
         open={callbackDialogOpen} 
         onOpenChange={setCallbackDialogOpen} 

@@ -8,3 +8,5 @@ pub mod presigned;
 pub mod callback;
 pub mod upload_paths;
 pub mod thumbnails;
+
+pub mod local_drives;

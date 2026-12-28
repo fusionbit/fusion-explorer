@@ -1,11 +1,9 @@
 use async_trait::async_trait;
 use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::operation::head_object::HeadObjectOutput;
-use aws_sdk_s3::primitives::{DateTime, DateTimeFormat};
+use aws_sdk_s3::primitives::{ByteStream, DateTime, DateTimeFormat, Length};
 use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
 use aws_sdk_s3::Client;
-use std::fs::File;
-use std::io::Read;
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
 use std::time::Duration;
@@ -326,24 +324,45 @@ impl StorageClient for AwsStorage {
         key: &str,
         file_path: &str,
     ) -> Result<(), String> {
-        let mut file = File::open(file_path).map_err(|e| format!("Failed to open file: {}", e))?;
+        let size = tokio::fs::metadata(file_path).await.map_err(|e| e.to_string())?.len();
+        let content_type = mime_guess::from_path(file_path).first_or_octet_stream().to_string();
+        const PART_SIZE: u64 = 64 * 1024 * 1024;
+        if size <= PART_SIZE {
+            let body = ByteStream::from_path(file_path).await.map_err(|e| e.to_string())?;
+            self.client.put_object().bucket(bucket).key(key).content_type(content_type)
+                .body(body).send().await.map_err(|e| format!("Upload failed: {e}"))?;
+            return Ok(());
+        }
 
-        // Read entire file for simple upload (for production, implement multipart for large files)
-        let mut buffer = Vec::new();
-        file.read_to_end(&mut buffer).map_err(|e| format!("Failed to read file: {}", e))?;
-
-        let byte_stream = aws_sdk_s3::primitives::ByteStream::from(buffer);
-
-        self.client
-            .put_object()
-            .bucket(bucket)
-            .key(key)
-            .body(byte_stream)
-            .send()
-            .await
-            .map_err(|e| format!("Upload failed: {}", e))?;
-
-        Ok(())
+        let part_size = PART_SIZE.max(size.div_ceil(10_000));
+        let upload = self.client.create_multipart_upload().bucket(bucket).key(key)
+            .content_type(content_type).send().await.map_err(|e| format!("Could not start multipart upload: {e}"))?;
+        let upload_id = upload.upload_id().ok_or("Missing multipart upload ID.")?;
+        let result: Result<(), String> = async {
+            let mut parts = Vec::new();
+            let mut offset = 0;
+            while offset < size {
+                let length = part_size.min(size - offset);
+                let body = ByteStream::read_from().path(file_path).offset(offset)
+                    .length(Length::Exact(length)).build().await.map_err(|e| e.to_string())?;
+                let number = parts.len() as i32 + 1;
+                let response = self.client.upload_part().bucket(bucket).key(key)
+                    .upload_id(upload_id).part_number(number).body(body)
+                    .send().await.map_err(|e| format!("Could not upload part {number}: {e}"))?;
+                let etag = response.e_tag().ok_or("Missing multipart part ETag.")?;
+                parts.push(CompletedPart::builder().part_number(number).e_tag(etag).build());
+                offset += length;
+            }
+            self.client.complete_multipart_upload().bucket(bucket).key(key).upload_id(upload_id)
+                .multipart_upload(CompletedMultipartUpload::builder().set_parts(Some(parts)).build())
+                .send().await.map_err(|e| format!("Could not complete multipart upload: {e}"))?;
+            Ok(())
+        }.await;
+        if result.is_err() {
+            let _ = self.client.abort_multipart_upload().bucket(bucket).key(key)
+                .upload_id(upload_id).send().await;
+        }
+        result
     }
 
     async fn delete_objects(&self, bucket: &str, keys: Vec<String>) -> Result<(), String> {

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { listBuckets } from "../../lib/storageReads";
 import { useExplorerStore } from "../../store/explorerStore";
 import { ScrollArea } from "../ui/scroll-area";
-import { Database, Loader2, Search, Star } from "lucide-react";
+import { Database, Loader2, Search, Star, HardDrive, Usb } from "lucide-react";
 import { Input } from "../ui/input";
 import { clsx, type ClassValue } from "clsx";
 import { twMerge } from "tailwind-merge";
@@ -11,7 +11,9 @@ function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function Sidebar() {
+import type { LocalDrive } from "../local/LocalExplorer";
+
+export function Sidebar({ drives, localPath, onSelectDrive, driveError }: { drives: LocalDrive[]; localPath?: string; onSelectDrive: (drive: LocalDrive) => void; driveError: string }) {
   const {
     buckets,
     selectedBucket,
@@ -63,7 +65,7 @@ export function Sidebar() {
         <div className="flex items-center justify-between">
           <span className="font-semibold text-sm text-gray-700 uppercase tracking-wider flex items-center gap-2">
             <Database className="w-4 h-4 text-blue-600" />
-            Buckets
+            Drives
           </span>
           {isLoading && <Loader2 className="w-4 h-4 animate-spin text-gray-400" />}
         </div>
@@ -71,7 +73,7 @@ export function Sidebar() {
           <Search className="absolute left-2.5 top-2 h-4 w-4 text-gray-400" />
           <Input
             type="text"
-            placeholder="Search buckets..."
+            placeholder="Search cloud buckets..."
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             className="h-8 pl-8 text-sm bg-gray-50"
@@ -80,6 +82,21 @@ export function Sidebar() {
       </div>
 
       <ScrollArea className="flex-1">
+        <div className="p-2 border-b">
+          {[false, true].map(external => (
+            <div key={String(external)} className="mb-2">
+              <div className="px-3 py-2 text-xs font-semibold uppercase tracking-wide text-gray-500">{external ? "Portable / External" : "System / Internal"}</div>
+              {drives.filter(drive => drive.external === external).map(drive => (
+                <button key={drive.path} title={drive.path} onClick={() => onSelectDrive(drive)} className={cn("w-full flex items-center gap-2 px-3 py-2 rounded-md text-sm text-left", localPath === drive.path ? "bg-blue-100 text-blue-700 font-medium" : "hover:bg-gray-200 text-gray-700")}>
+                  {external ? <Usb className="h-4 w-4 shrink-0" /> : <HardDrive className="h-4 w-4 shrink-0" />}<span className="truncate">{drive.name}</span>
+                </button>
+              ))}
+              {!drives.some(drive => drive.external === external) && <p className="px-3 text-xs text-gray-400">No drives detected</p>}
+            </div>
+          ))}
+          {driveError && <p role="alert" className="px-3 text-xs text-red-700">{driveError}</p>}
+        </div>
+        <div className="px-5 pt-3 text-xs uppercase text-gray-500 font-semibold">Cloud buckets</div>
         <div className="p-2 space-y-1">
           {error && (
             <p role="alert" className="text-sm text-red-700 p-2 break-words">{error}</p>

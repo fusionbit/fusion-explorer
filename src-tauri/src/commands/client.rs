@@ -48,7 +48,7 @@ pub async fn create_aws_client(
     }
 
     let config = config_builder.load().await;
-    
+
     let mut s3_config_builder = aws_sdk_s3::config::Builder::from(&config);
     if let Some(endpoint) = endpoint_url {
         if !endpoint.is_empty() {
@@ -67,8 +67,19 @@ pub async fn init_s3_client(
     state: State<'_, S3ClientState>,
 ) -> Result<CloudCredentials, String> {
     let credentials = load_credentials(profile.clone()).await?;
-    
-    let client: Arc<dyn StorageClient> = match &credentials {
+
+    let client = client_for_credentials(&credentials).await?;
+
+    let mut state_client = state.client.lock().map_err(|e| e.to_string())?;
+    *thumbnails.0.lock().map_err(|e| e.to_string())? =
+        Some(super::thumbnails::Session::new(session, &profile, &credentials));
+    *state_client = Some(client);
+
+    Ok(credentials)
+}
+
+pub async fn client_for_credentials(credentials: &CloudCredentials) -> Result<Arc<dyn StorageClient>, String> {
+    let client: Arc<dyn StorageClient> = match credentials {
         CloudCredentials::Aws {
             access_key_id,
             secret_access_key,
@@ -84,11 +95,5 @@ pub async fn init_s3_client(
             Arc::new(gcp_client)
         }
     };
-    
-    let mut state_client = state.client.lock().map_err(|e| e.to_string())?;
-    *thumbnails.0.lock().map_err(|e| e.to_string())? =
-        Some(super::thumbnails::Session::new(session, &profile, &credentials));
-    *state_client = Some(client);
-    
-    Ok(credentials)
+    Ok(client)
 }

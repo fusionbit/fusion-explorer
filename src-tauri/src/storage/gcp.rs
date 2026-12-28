@@ -1,10 +1,8 @@
 use async_trait::async_trait;
 use reqwest::{Client, Method, RequestBuilder};
 use serde::{Deserialize, Serialize};
-use std::fs::File;
-use std::io::Read;
 use tauri::{AppHandle, Emitter};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use std::time::{SystemTime, UNIX_EPOCH};
 use jsonwebtoken::{encode, EncodingKey, Header, Algorithm};
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
@@ -387,10 +385,14 @@ impl StorageClient for GcpStorage {
         key: &str,
         file_path: &str,
     ) -> Result<(), String> {
-        let mut file = File::open(file_path).map_err(|e| format!("Failed to open file: {}", e))?;
-
-        let mut buffer = Vec::new();
-        file.read_to_end(&mut buffer).map_err(|e| format!("Failed to read file: {}", e))?;
+        let file = tokio::fs::File::open(file_path).await.map_err(|e| format!("Failed to open file: {e}"))?;
+        let size = file.metadata().await.map_err(|e| e.to_string())?.len();
+        let stream = futures::stream::try_unfold(file, |mut file| async move {
+            let mut buffer = vec![0u8; 256 * 1024];
+            let read = file.read(&mut buffer).await?;
+            buffer.truncate(read);
+            Ok::<_, std::io::Error>((read > 0).then_some((buffer, file)))
+        });
 
         let url = format!(
             "https://storage.googleapis.com/upload/storage/v1/b/{}/o?uploadType=media&name={}",
@@ -401,7 +403,8 @@ impl StorageClient for GcpStorage {
 
         let resp = self.req(Method::POST, &url).await?
             .header("Content-Type", content_type)
-            .body(buffer)
+            .header("Content-Length", size)
+            .body(reqwest::Body::wrap_stream(stream))
             .send()
             .await
             .map_err(|e| e.to_string())?;

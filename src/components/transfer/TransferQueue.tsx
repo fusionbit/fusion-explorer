@@ -7,6 +7,9 @@ import { Progress } from "../ui/progress";
 
 const transferStatus = {
   upload: { pending: "Queued", in_progress: "Uploading…", completed: "Uploaded", failed: "Upload failed" },
+  copy: { pending: "Queued", in_progress: "Copying…", completed: "Copied", failed: "Copy completed with errors" },
+  move: { pending: "Queued", in_progress: "Moving…", completed: "Moved", failed: "Move completed with errors" },
+  clone: { pending: "Queued", in_progress: "Cloning…", completed: "Cloned", failed: "Clone completed with errors" },
   download: { pending: "Queued", in_progress: "Downloading…", completed: "Downloaded", failed: "Download failed" },
 };
 
@@ -54,7 +57,7 @@ export function TransferQueue() {
                 <div key={item.id} className="p-3 rounded-md border bg-white flex flex-col gap-2">
                   <div className="flex justify-between items-start">
                     <div className="flex items-center gap-2 overflow-hidden">
-                      {item.type === 'upload' ? (
+                      {item.type !== 'download' ? (
                         <Upload className="h-4 w-4 text-blue-500 shrink-0" />
                       ) : (
                         <Download className="h-4 w-4 text-green-500 shrink-0" />
@@ -65,6 +68,7 @@ export function TransferQueue() {
                     </div>
 
                     <button
+                      disabled={["copy", "move", "clone"].includes(item.type) && (item.status === "pending" || item.status === "in_progress")}
                       type="button"
                       aria-label={`Dismiss ${item.fileName} transfer`}
                       onClick={() => removeTransfer(item.id)}
@@ -94,8 +98,9 @@ export function TransferQueue() {
                     </div>
                   )}
 
+                  {item.detail && <div className="text-xs text-gray-600 break-all">{item.detail}</div>}
                   {item.status === 'failed' && item.error && (
-                    <div className="text-xs text-red-500 line-clamp-2" title={item.error}>
+                    <div className="text-xs text-red-500 whitespace-pre-wrap max-h-36 overflow-auto" title={item.error}>
                       {item.error}
                     </div>
                   )}
