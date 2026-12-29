@@ -128,6 +128,33 @@ fn copy_source(bucket: &str, key: &str) -> String {
     format!("{bucket}/{encoded_key}")
 }
 
+fn upload_error<E: ProvideErrorMetadata>(action: &str, error: SdkError<E>) -> String {
+    let status = error.raw_response().map(|response| response.status().as_u16());
+    let mut details = Vec::new();
+    if let Some(status) = status {
+        details.push(format!("HTTP {status}"));
+    }
+    if let Some(service_error) = error.as_service_error() {
+        if let Some(code) = service_error.code() {
+            details.push(code.to_owned());
+        }
+        if let Some(message) = service_error.message() {
+            details.push(message.to_owned());
+        }
+    }
+    if details.is_empty() {
+        details.push(error.to_string());
+    }
+    format!("{action}: {}", details.join(" · "))
+}
+
+fn validate_object_key(key: &str) -> Result<(), String> {
+    if key.len() > 1024 {
+        return Err(format!("Destination object key is {} UTF-8 bytes; S3 allows at most 1024. Choose a shorter destination folder or source path.", key.len()));
+    }
+    Ok(())
+}
+
 fn copy_error<E: ProvideErrorMetadata>(error: SdkError<E>) -> String {
     let status = error.raw_response().map(|response| response.status().as_u16());
     if matches!(status, Some(409 | 412)) {
@@ -248,8 +275,6 @@ impl StorageClient for AwsStorage {
                     is_folder: false,
                 });
             }
-
-            break;
         }
 
         // Sort: folders first, then alphabetically
@@ -267,6 +292,7 @@ impl StorageClient for AwsStorage {
     }
 
     async fn put_object(&self, bucket: &str, key: &str, body: Vec<u8>) -> Result<(), String> {
+        validate_object_key(key)?;
         let byte_stream = aws_sdk_s3::primitives::ByteStream::from(body);
         
         self.client
@@ -276,7 +302,7 @@ impl StorageClient for AwsStorage {
             .body(byte_stream)
             .send()
             .await
-            .map_err(|e| format!("Failed to create object: {}", e))?;
+            .map_err(|e| upload_error("Failed to create object", e))?;
 
         Ok(())
     }
@@ -324,19 +350,20 @@ impl StorageClient for AwsStorage {
         key: &str,
         file_path: &str,
     ) -> Result<(), String> {
+        validate_object_key(key)?;
         let size = tokio::fs::metadata(file_path).await.map_err(|e| e.to_string())?.len();
         let content_type = mime_guess::from_path(file_path).first_or_octet_stream().to_string();
         const PART_SIZE: u64 = 64 * 1024 * 1024;
         if size <= PART_SIZE {
             let body = ByteStream::from_path(file_path).await.map_err(|e| e.to_string())?;
             self.client.put_object().bucket(bucket).key(key).content_type(content_type)
-                .body(body).send().await.map_err(|e| format!("Upload failed: {e}"))?;
+                .body(body).send().await.map_err(|e| upload_error("Upload failed", e))?;
             return Ok(());
         }
 
         let part_size = PART_SIZE.max(size.div_ceil(10_000));
         let upload = self.client.create_multipart_upload().bucket(bucket).key(key)
-            .content_type(content_type).send().await.map_err(|e| format!("Could not start multipart upload: {e}"))?;
+            .content_type(content_type).send().await.map_err(|e| upload_error("Could not start multipart upload", e))?;
         let upload_id = upload.upload_id().ok_or("Missing multipart upload ID.")?;
         let result: Result<(), String> = async {
             let mut parts = Vec::new();
@@ -348,14 +375,14 @@ impl StorageClient for AwsStorage {
                 let number = parts.len() as i32 + 1;
                 let response = self.client.upload_part().bucket(bucket).key(key)
                     .upload_id(upload_id).part_number(number).body(body)
-                    .send().await.map_err(|e| format!("Could not upload part {number}: {e}"))?;
+                    .send().await.map_err(|e| upload_error(&format!("Could not upload part {number}"), e))?;
                 let etag = response.e_tag().ok_or("Missing multipart part ETag.")?;
                 parts.push(CompletedPart::builder().part_number(number).e_tag(etag).build());
                 offset += length;
             }
             self.client.complete_multipart_upload().bucket(bucket).key(key).upload_id(upload_id)
                 .multipart_upload(CompletedMultipartUpload::builder().set_parts(Some(parts)).build())
-                .send().await.map_err(|e| format!("Could not complete multipart upload: {e}"))?;
+                .send().await.map_err(|e| upload_error("Could not complete multipart upload", e))?;
             Ok(())
         }.await;
         if result.is_err() {
@@ -526,6 +553,25 @@ impl StorageClient for AwsStorage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn upload_errors_include_service_code_and_message() {
+        use aws_sdk_s3::{config::http::HttpResponse, error::ErrorMetadata, operation::put_object::PutObjectError, primitives::SdkBody};
+
+        let service_error = PutObjectError::generic(ErrorMetadata::builder()
+            .code("AccessDenied").message("Write permission denied").build());
+        let response = HttpResponse::new(403u16.try_into().unwrap(), SdkBody::empty());
+        let message = upload_error("Upload failed", SdkError::service_error(service_error, response));
+        assert_eq!(message, "Upload failed: HTTP 403 · AccessDenied · Write permission denied");
+    }
+
+    #[test]
+    fn object_key_validation_uses_utf8_bytes_and_allows_nested_paths() {
+        let nested = format!("{}BitClock.app/Contents/MacOS/BitClock", "folder/".repeat(100));
+        assert!(validate_object_key(&nested).is_ok());
+        assert!(validate_object_key(&"é".repeat(512)).is_ok());
+        assert!(validate_object_key(&"é".repeat(513)).unwrap_err().contains("1026 UTF-8 bytes"));
+    }
 
     #[tokio::test]
     async fn scoped_profile_lists_its_bucket_without_aws_discovery() {

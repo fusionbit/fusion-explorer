@@ -456,11 +456,7 @@ export function LocalTransferDialog({
           status: result.failed ? "failed" : "completed",
           loaded: result.bytes,
           detail: `${result.completed} transferred · ${result.failed} failed · ${formatBytes(result.bytes)}`,
-          error:
-            result.errors.join("\n") +
-            (result.failed > result.errors.length
-              ? `\n… and ${result.failed - result.errors.length} more errors.`
-              : ""),
+          error: result.errors.join("\n\n"),
         });
         if (useCredentialStore.getState().activeProfile === profile)
           await refreshAfterWrite(bucket);

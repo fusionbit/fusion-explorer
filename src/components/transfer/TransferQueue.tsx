@@ -1,5 +1,4 @@
 import { useTransferStore } from "../../store/transferStore";
-import { ScrollArea } from "../ui/scroll-area";
 import { Button } from "../ui/button";
 import { formatBytes } from "../../utils/formatters";
 import { X, Upload, Download, CheckCircle2, AlertCircle, Clock, Loader2 } from "lucide-react";
@@ -23,7 +22,7 @@ export function TransferQueue() {
   const inProgressCount = activeTransfers.filter(t => t.status === 'in_progress' || t.status === 'pending').length;
 
   return (
-    <div aria-label="Transfers" role="region" className="pointer-events-auto flex max-h-[600px] min-h-0 w-96 max-w-full flex-col rounded-lg border border-gray-200 bg-white shadow-xl">
+    <div aria-label="Transfers" role="region" className="pointer-events-auto flex max-h-[min(600px,100%)] min-h-0 w-[32rem] max-w-full flex-col rounded-lg border border-gray-200 bg-white shadow-xl">
       <div className="p-3 border-b flex shrink-0 items-center justify-between bg-gray-50 rounded-t-lg">
         <div className="flex items-center gap-2">
           <h3 className="font-medium text-sm text-gray-800">Transfers</h3>
@@ -43,7 +42,7 @@ export function TransferQueue() {
         </div>
       </div>
 
-      <ScrollArea className="min-h-0 flex-1 p-2">
+      <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-2">
         {activeTransfers.length === 0 ? (
           <div className="p-4 text-center text-sm text-gray-500">
             No active transfers
@@ -56,13 +55,13 @@ export function TransferQueue() {
               return (
                 <div key={item.id} className="p-3 rounded-md border bg-white flex flex-col gap-2">
                   <div className="flex justify-between items-start">
-                    <div className="flex items-center gap-2 overflow-hidden">
+                    <div className="flex min-w-0 items-start gap-2">
                       {item.type !== 'download' ? (
                         <Upload className="h-4 w-4 text-blue-500 shrink-0" />
                       ) : (
                         <Download className="h-4 w-4 text-green-500 shrink-0" />
                       )}
-                      <span className="text-sm font-medium truncate" title={item.fileName}>
+                      <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere] select-text" title={item.fileName}>
                         {item.fileName}
                       </span>
                     </div>
@@ -98,9 +97,9 @@ export function TransferQueue() {
                     </div>
                   )}
 
-                  {item.detail && <div className="text-xs text-gray-600 break-all">{item.detail}</div>}
+                  {item.detail && <div className="text-xs text-gray-600 [overflow-wrap:anywhere] select-text">{item.detail}</div>}
                   {item.status === 'failed' && item.error && (
-                    <div className="text-xs text-red-500 whitespace-pre-wrap max-h-36 overflow-auto" title={item.error}>
+                    <div className="rounded-md bg-red-50 p-2 text-xs leading-relaxed text-red-700 whitespace-pre-wrap [overflow-wrap:anywhere] select-text">
                       {item.error}
                     </div>
                   )}
@@ -109,7 +108,7 @@ export function TransferQueue() {
             })}
           </div>
         )}
-      </ScrollArea>
+      </div>
     </div>
   );
 }

@@ -1,9 +1,11 @@
 use super::{auth::load_credentials, client::client_for_credentials};
-use crate::storage::BucketInfo;
+use crate::storage::{BucketInfo, StorageClient};
+use futures::{stream::FuturesUnordered, StreamExt};
 use serde::Serialize;
 use std::{
     fs,
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 use sysinfo::Disks;
 use tauri::ipc::Channel;
@@ -149,11 +151,28 @@ pub struct LocalTransferResult {
 }
 
 impl LocalTransferResult {
+    fn record_upload(&mut self, path: &Path, bytes: u64, uploaded: Result<(), String>) {
+        match uploaded {
+            Ok(()) => {
+                self.completed += 1;
+                self.bytes += bytes;
+            }
+            Err(error) => self.record_error(path, error),
+        }
+    }
+
+    fn report(&self, progress: &Channel<LocalTransferProgress>, path: &Path) {
+        let _ = progress.send(LocalTransferProgress {
+            completed: self.completed,
+            failed: self.failed,
+            bytes: self.bytes,
+            current: path.to_string_lossy().into_owned(),
+        });
+    }
+
     fn record_error(&mut self, path: &Path, error: impl std::fmt::Display) {
         self.failed += 1;
-        if self.errors.len() < 20 {
-            self.errors.push(format!("{}: {}", path.display(), error));
-        }
+        self.errors.push(format!("{}: {}", path.display(), error));
     }
 }
 
@@ -214,6 +233,37 @@ fn allowed_filesystem(root: &Path, original: &fs::Metadata, meta: &fs::Metadata)
         let _ = (root, original, meta);
         true
     }
+}
+
+const COPY_CONCURRENCY: usize = 8;
+
+async fn copy_entry(
+    client: &dyn StorageClient,
+    bucket: &str,
+    root: &Path,
+    root_meta: &fs::Metadata,
+    path: PathBuf,
+    key: String,
+    size: Option<u64>,
+) -> (PathBuf, u64, Result<(), String>) {
+    if !root_connected(root, root_meta) {
+        return (
+            path,
+            0,
+            Err("Drive disconnected or changed during the transfer.".into()),
+        );
+    }
+    if let Err(error) = checked_path(root, &path) {
+        return (path, 0, Err(error));
+    }
+    let uploaded = match size {
+        Some(_) => match path.to_str() {
+            Some(source) => client.upload_file(bucket, &key, source).await,
+            None => Err("Unsupported file path.".into()),
+        },
+        None => client.put_object(bucket, &key, Vec::new()).await,
+    };
+    (path, size.unwrap_or(0), uploaded)
 }
 
 enum Work {
@@ -288,7 +338,23 @@ pub async fn transfer_local_paths(
         errors: Vec::new(),
     };
 
+    // Keep UI updates responsive without sending an IPC event for every visited entry.
+    let mut last_report = Instant::now() - Duration::from_millis(100);
+    let mut report = |result: &LocalTransferResult, path: &Path| {
+        if last_report.elapsed() >= Duration::from_millis(100) {
+            result.report(&progress, path);
+            last_report = Instant::now();
+        }
+    };
+    let mut uploads = FuturesUnordered::new();
     while let Some(work) = pending.pop() {
+        if uploads.len() >= COPY_CONCURRENCY {
+            let completed: Option<(PathBuf, u64, Result<(), String>)> = uploads.next().await;
+            if let Some((path, bytes, uploaded)) = completed {
+                result.record_upload(&path, bytes, uploaded);
+                report(&result, &path);
+            }
+        }
         if !root_connected(&root, &root_meta) {
             result.record_error(&root, "Drive disconnected or changed during the transfer.");
             break;
@@ -296,6 +362,18 @@ pub async fn transfer_local_paths(
         let (path, key) = match work {
             Work::FinishFolder(path, key, failures_before, original) => {
                 // The marker preserves empty folders, including an empty drive.
+                if !move_files {
+                    uploads.push(copy_entry(
+                        client.as_ref(),
+                        &bucket,
+                        &root,
+                        &root_meta,
+                        path,
+                        format!("{}/", key.trim_end_matches('/')),
+                        None,
+                    ));
+                    continue;
+                }
                 match client
                     .put_object(
                         &bucket,
@@ -305,7 +383,7 @@ pub async fn transfer_local_paths(
                     .await
                 {
                     Ok(()) => {
-                        if move_files && result.failed == failures_before {
+                        if result.failed == failures_before {
                             let same_folder = fs::symlink_metadata(&path)
                                 .is_ok_and(|meta| meta.is_dir() && same_entry(&original, &meta));
                             if !same_folder
@@ -330,12 +408,7 @@ pub async fn transfer_local_paths(
             }
             Work::Visit(path, key) => (path, key),
         };
-        let _ = progress.send(LocalTransferProgress {
-            completed: result.completed,
-            failed: result.failed,
-            bytes: result.bytes,
-            current: path.to_string_lossy().into_owned(),
-        });
+        report(&result, &path);
         if mounts.iter().any(|mount| path.starts_with(mount)) {
             if !clone_drive {
                 result.record_error(
@@ -393,6 +466,18 @@ pub async fn transfer_local_paths(
                 Err(error) => result.record_error(&path, error),
             }
         } else if meta.is_file() {
+            if !move_files {
+                uploads.push(copy_entry(
+                    client.as_ref(),
+                    &bucket,
+                    &root,
+                    &root_meta,
+                    path,
+                    key,
+                    Some(meta.len()),
+                ));
+                continue;
+            }
             let Some(source) = path.to_str() else {
                 result.record_error(&path, "Unsupported file path.");
                 continue;
@@ -400,25 +485,23 @@ pub async fn transfer_local_paths(
             match client.upload_file(&bucket, &key, source).await {
                 Ok(()) => {
                     result.bytes += meta.len();
-                    if move_files {
-                        let current = fs::symlink_metadata(&path);
-                        if !current.as_ref().is_ok_and(|after| unchanged(&meta, after))
-                            || checked_path(&root, &path).is_err()
-                            || !root_connected(&root, &root_meta)
-                        {
-                            result.record_error(
-                                &path,
-                                "Uploaded, but source changed; kept the local file.",
-                            );
-                            continue;
-                        }
-                        if let Err(error) = tokio::fs::remove_file(&path).await {
-                            result.record_error(
-                                &path,
-                                format!("Uploaded, but could not remove local file: {error}"),
-                            );
-                            continue;
-                        }
+                    let current = fs::symlink_metadata(&path);
+                    if !current.as_ref().is_ok_and(|after| unchanged(&meta, after))
+                        || checked_path(&root, &path).is_err()
+                        || !root_connected(&root, &root_meta)
+                    {
+                        result.record_error(
+                            &path,
+                            "Uploaded, but source changed; kept the local file.",
+                        );
+                        continue;
+                    }
+                    if let Err(error) = tokio::fs::remove_file(&path).await {
+                        result.record_error(
+                            &path,
+                            format!("Uploaded, but could not remove local file: {error}"),
+                        );
+                        continue;
                     }
                     result.completed += 1;
                 }
@@ -428,12 +511,36 @@ pub async fn transfer_local_paths(
             result.record_error(&path, "Symbolic links and special files are skipped.");
         }
     }
+    while let Some((path, bytes, uploaded)) = uploads.next().await {
+        result.record_upload(&path, bytes, uploaded);
+        report(&result, &path);
+    }
     Ok(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reports_every_failed_upload_and_counts_only_successful_bytes() {
+        let mut result = LocalTransferResult {
+            completed: 0,
+            failed: 0,
+            bytes: 0,
+            errors: Vec::new(),
+        };
+        let path = Path::new("project/build/BitClock.app/Contents/MacOS/BitClock");
+        for _ in 0..25 {
+            result.record_upload(path, 512, Err("Upload failed: AccessDenied".into()));
+        }
+        result.record_upload(path, 1024, Ok(()));
+        assert_eq!(result.failed, 25);
+        assert_eq!(result.errors.len(), 25);
+        assert_eq!(result.completed, 1);
+        assert_eq!(result.bytes, 1024);
+        assert!(result.errors[24].contains("BitClock.app/Contents/MacOS/BitClock"));
+    }
 
     #[test]
     fn refuses_paths_outside_root_and_preserves_changed_files() {

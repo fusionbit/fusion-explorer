@@ -302,7 +302,10 @@ impl StorageClient for GcpStorage {
                 }
             }
 
-            break;
+            page_token = data.next_page_token;
+            if page_token.is_none() {
+                break;
+            }
         }
 
         // Sort: folders first, then alphabetically
