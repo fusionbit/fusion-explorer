@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 
 pub mod aws;
+pub mod azure;
 pub mod gcp;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -21,7 +22,24 @@ pub struct ObjectInfo {
 
 #[async_trait]
 pub trait StorageClient: Send + Sync {
+    fn has_s3_uri(&self) -> bool { false }
+
+    fn has_aws_arn(&self) -> bool { false }
+
     async fn list_buckets(&self) -> Result<Vec<BucketInfo>, String>;
+
+    async fn object_url(&self, bucket: &str, key: &str) -> Result<String, String> {
+        let signed = self.generate_presigned_url(bucket, key, 60).await?;
+        let mut url = reqwest::Url::parse(&signed).map_err(|_| "Failed to generate object URL.")?;
+        // Keep the service endpoint and path, never the signing parameters.
+        url.set_query(None);
+        url.set_fragment(None);
+        Ok(url.to_string())
+    }
+
+    async fn test_connection(&self) -> Result<(), String> {
+        self.list_buckets().await.map(|_| ())
+    }
     
     async fn list_objects(
         &self,

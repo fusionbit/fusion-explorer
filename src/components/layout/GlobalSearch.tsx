@@ -122,7 +122,7 @@ export function GlobalSearch({ bucketName }: { bucketName?: string | null }) {
             
             {!query && (
               <div className="py-14 text-center text-sm text-gray-500">
-                {bucketName ? `Start typing to search ${bucketName}.` : "Start typing to search across all your S3 buckets."}
+                {bucketName ? `Start typing to search ${bucketName}.` : "Start typing to search across all your storage buckets."}
               </div>
             )}
 

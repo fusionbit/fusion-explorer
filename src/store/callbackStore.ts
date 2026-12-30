@@ -107,14 +107,14 @@ export const useCallbackStore = create<CallbackState>((set) => ({
 }));
 
 export const S3_PROPERTY_LABELS: Record<S3ObjectProperty, string> = {
-  key: 'S3 Key (Full Path)',
+  key: 'Object key (full path)',
   bucket: 'Bucket Name',
   file_name: 'File Name',
   file_extension: 'File Extension',
   parent_folder: 'Parent Folder Path',
-  s3_uri: 'S3 URI (s3://bucket/key)',
-  arn: 'ARN (arn:aws:s3:::bucket/key)',
-  object_url: 'Object URL (HTTPS)',
+  s3_uri: 'S3 URI (S3-compatible only)',
+  arn: 'ARN (AWS S3 only)',
+  object_url: 'Object URL (HTTP/S)',
   size: 'File Size (bytes)',
   etag: 'ETag',
   content_type: 'Content Type (MIME)',

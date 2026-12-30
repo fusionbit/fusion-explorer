@@ -2,8 +2,9 @@ import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 import { useCredentialStore, ProfileSummary } from "../../store/credentialStore";
 import { Button } from "../ui/button";
-import { Database, Plus, Trash2, Cloud } from "lucide-react";
-import { AddConnectionForm } from "./AddConnectionForm";
+import { Plus, Trash2 } from "lucide-react";
+import { AddConnectionForm, ProviderIcon } from "./AddConnectionForm";
+import { getProvider } from "../../lib/providers";
 import { FusionLoading, FusionLogo } from "../ui/fusion-logo";
 
 export function ProfileSelection() {
@@ -64,7 +65,7 @@ export function ProfileSelection() {
           </div>
           <h2 className="text-[20px] font-semibold text-[#1A1F36] mb-2">Set up Cloud Connection</h2>
           <p className="text-[14px] text-[#6B7280] mb-8 max-w-sm">
-            Add your AWS or Google Cloud credentials to access buckets, manage files, and explore objects.
+            Connect your cloud storage to browse files, manage buckets, and transfer objects.
           </p>
           <Button
             onClick={() => setShowAddForm(true)}
@@ -104,7 +105,7 @@ export function ProfileSelection() {
 
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
           {profiles.map((profile: ProfileSummary) => {
-            const isAws = profile.provider === 'aws';
+            const provider = getProvider(profile.provider);
             return (
               <div
                 key={profile.name}
@@ -115,21 +116,14 @@ export function ProfileSelection() {
                   ${isLoading === profile.name ? 'opacity-75 pointer-events-none' : ''}
                 `}
               >
-                <div className={`w-[46px] h-[46px] rounded-[14px] flex items-center justify-center shrink-0 shadow-sm ${isAws ? 'bg-[#E85D22]' : 'bg-[#4285F4]'
-                  }`}>
-                  {isAws ? (
-                    <Database className="w-[22px] h-[22px] text-white" />
-                  ) : (
-                    <Cloud className="w-[22px] h-[22px] text-white" />
-                  )}
-                </div>
+                <ProviderIcon id={profile.provider} />
 
                 <div className="flex-1 min-w-0 py-0.5">
                   <h3 className="font-semibold text-[#1A1F36] text-[15px] truncate pr-8" title={profile.name}>
                     {profile.name}
                   </h3>
                   <p className="text-[13px] text-[#6B7280] mt-0.5 truncate">
-                    {isAws ? 'aws, s3, explorer' : 'gcp, gcs, explorer'}
+                    {provider.name} · {provider.service}
                   </p>
                 </div>
 

@@ -22,7 +22,7 @@ import "./App.css";
 
 function AppContent() {
   const { isAuthenticated, activeProfile, credentials, loadProfiles } = useCredentialStore();
-  const bucketName = credentials?.provider === "aws" ? credentials.bucket_name : null;
+  const bucketName = credentials && "bucket_name" in credentials ? credentials.bucket_name : null;
   const [callbackDialogOpen, setCallbackDialogOpen] = useState(false);
   const { selectedBucket, currentPrefix, objects, error, loadFolder, viewMode } = useExplorerStore();
   const { toggleQueue, transfers } = useTransferStore();

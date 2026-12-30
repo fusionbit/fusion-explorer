@@ -1,3 +1,4 @@
+import { getProvider } from "../../lib/providers";
 import { useEffect, useState } from "react";
 import { invoke, Channel } from "@tauri-apps/api/core";
 import {
@@ -495,7 +496,7 @@ export function LocalTransferDialog({
               {profiles.map((item) => (
                 <option value={item.name} key={item.name}>
                   {item.name} ·{" "}
-                  {item.provider === "aws" ? "AWS S3" : "Google Cloud"}
+                  {getProvider(item.provider).name}
                 </option>
               ))}
             </select>

@@ -1,6 +1,20 @@
 # Fusion Explorer
 
-Fusion Explorer is a desktop file browser for Amazon S3 and Google Cloud Storage.
+Fusion Explorer is a desktop file browser for cloud object storage.
+
+## Cloud connections
+
+Choose from 20 provider presets and a custom S3-compatible endpoint in **Add Connection**.
+
+- Amazon S3, Google Cloud Storage, and Microsoft Azure Blob Storage.
+- Cloudflare R2, Backblaze B2, DigitalOcean Spaces, Wasabi, Akamai/Linode, MinIO, and Supabase Storage.
+- Oracle Cloud, IBM Cloud, Alibaba Cloud, Tencent Cloud, Hetzner, Vultr, OVHcloud, Scaleway, Storj, and Ceph.
+
+Amazon S3 uses access keys, Google Cloud uses a service account JSON key, and Azure Blob Storage uses the storage account name and access key. The other providers use their S3-compatible endpoint, signing region, and access keys. Advanced S3 settings include path-style addressing and temporary session tokens. A bucket (or Azure container) can be specified for credentials with access limited to a single storage location.
+
+**Test Connection** checks access to the specified bucket/container or discovers available storage before saving. Connection credentials are stored in the OS keyring. Existing AWS and Google Cloud profiles are supported.
+
+Provider-specific API capabilities and permissions determine which file operations are available. The shared S3 adapter has local integration coverage with MinIO, and the Azure adapter has local coverage with Azurite; live compatibility varies by provider.
 
 ## Download
 

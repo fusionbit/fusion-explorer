@@ -27,6 +27,7 @@ pub fn run() {
             commands::auth::load_credentials,
             commands::auth::delete_credentials,
             commands::client::init_s3_client,
+            commands::client::test_storage_connection,
             commands::buckets::list_buckets,
             commands::objects::list_objects,
             commands::objects::preview_bytes,

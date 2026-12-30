@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use aws_sdk_s3::error::{ProvideErrorMetadata, SdkError};
 use aws_sdk_s3::operation::head_object::HeadObjectOutput;
 use aws_sdk_s3::primitives::{ByteStream, DateTime, DateTimeFormat, Length};
-use aws_sdk_s3::types::{CompletedMultipartUpload, CompletedPart};
+use aws_sdk_s3::types::{CommonPrefix, CompletedMultipartUpload, CompletedPart, Object};
 use aws_sdk_s3::Client;
 use tauri::{AppHandle, Emitter};
 use tokio::io::AsyncWriteExt;
@@ -18,11 +18,63 @@ const DEFAULT_COPY_PART_SIZE: i64 = 512 * 1024 * 1024;
 pub struct AwsStorage {
     client: Client,
     bucket_name: Option<String>,
+    compatible_service: Option<String>,
+}
+
+struct ObjectPage {
+    objects: Vec<Object>,
+    prefixes: Vec<CommonPrefix>,
+    next: Option<String>,
+    legacy: bool,
 }
 
 impl AwsStorage {
     pub fn new(client: Client, bucket_name: Option<String>) -> Self {
-        Self { client, bucket_name }
+        Self { client, bucket_name, compatible_service: None }
+    }
+
+    pub fn new_compatible(client: Client, bucket_name: Option<String>, service: &str) -> Self {
+        Self { client, bucket_name, compatible_service: Some(service.into()) }
+    }
+
+    async fn list_page(
+        &self, bucket: &str, prefix: &str, delimiter: Option<&str>,
+        marker: Option<&str>, legacy: bool, limit: Option<i32>,
+    ) -> Result<ObjectPage, String> {
+        if !legacy {
+            let response = self.client.list_objects_v2().bucket(bucket).prefix(prefix)
+                .set_delimiter(delimiter.map(str::to_owned)).set_continuation_token(marker.map(str::to_owned))
+                .set_max_keys(limit).send().await;
+            match response {
+                Ok(page) => {
+                    let next = if page.is_truncated().unwrap_or(false) {
+                        let token = page.next_continuation_token().filter(|value| !value.is_empty());
+                        if token.is_none() || token == marker {
+                            return Err("The storage service returned an invalid continuation token.".into());
+                        }
+                        token.map(str::to_owned)
+                    } else { None };
+                    return Ok(ObjectPage { objects: page.contents().to_vec(), prefixes: page.common_prefixes().to_vec(), next, legacy: false });
+                }
+                Err(error) if self.compatible_service.is_some() && marker.is_none()
+                    && (matches!(error.as_service_error().and_then(ProvideErrorMetadata::code), Some("NotImplemented" | "NotSupported" | "InvalidArgument"))
+                        || error.raw_response().is_some_and(|r| matches!(r.status().as_u16(), 405 | 501))) => {}
+                Err(error) => return Err(upload_error(&format!("Could not open {bucket}"), error)),
+            }
+        }
+        // Older S3 servers may only implement the original ListObjects API.
+        let page = self.client.list_objects().bucket(bucket).prefix(prefix)
+            .set_delimiter(delimiter.map(str::to_owned)).set_marker(marker.map(str::to_owned))
+            .set_max_keys(limit).send().await.map_err(|error| upload_error(&format!("Could not open {bucket}"), error))?;
+        let next = if page.is_truncated().unwrap_or(false) {
+            let token = page.next_marker().filter(|value| !value.is_empty()).or_else(|| page.contents().iter().filter_map(Object::key)
+                .chain(page.common_prefixes().iter().filter_map(CommonPrefix::prefix)).max());
+            if token.is_none() || token == marker {
+                return Err("The storage service returned an invalid listing marker.".into());
+            }
+            token.map(str::to_owned)
+        } else { None };
+        Ok(ObjectPage { objects: page.contents().to_vec(), prefixes: page.common_prefixes().to_vec(), next, legacy: true })
     }
 
     async fn copy_large_file(
@@ -39,9 +91,13 @@ impl AwsStorage {
             .bucket(bucket)
             .key(source_key)
             .send()
-            .await
-            .map_err(|e| format!("Could not read the source file tags: {}", e))?;
-        let tagging = tags.tag_set().iter().map(|tag| {
+            .await;
+        let tags = match tags {
+            Ok(tags) => Some(tags),
+            Err(e) if self.compatible_service.is_some() && (matches!(e.as_service_error().and_then(ProvideErrorMetadata::code), Some("NotImplemented" | "NotSupported" | "MethodNotAllowed")) || e.raw_response().is_some_and(|r| matches!(r.status().as_u16(), 405 | 501))) => None,
+            Err(e) => return Err(format!("Could not read the source file tags: {e}")),
+        };
+        let tagging = tags.iter().flat_map(|response| response.tag_set()).map(|tag| {
             format!("{}={}", urlencoding::encode(tag.key()), urlencoding::encode(tag.value()))
         }).collect::<Vec<_>>().join("&");
 
@@ -169,6 +225,19 @@ fn copy_error<E: ProvideErrorMetadata>(error: SdkError<E>) -> String {
 
 #[async_trait]
 impl StorageClient for AwsStorage {
+    fn has_s3_uri(&self) -> bool { true }
+
+    fn has_aws_arn(&self) -> bool { self.compatible_service.is_none() }
+
+    async fn test_connection(&self) -> Result<(), String> {
+        if let Some(bucket) = &self.bucket_name {
+            self.list_page(bucket, "", None, None, false, Some(1)).await?;
+            Ok(())
+        } else {
+            self.list_buckets().await.map(|_| ())
+        }
+    }
+
     async fn list_buckets(&self) -> Result<Vec<BucketInfo>, String> {
         if let Some(bucket_name) = &self.bucket_name {
             return Ok(vec![BucketInfo {
@@ -208,73 +277,36 @@ impl StorageClient for AwsStorage {
         prefix: &str,
         folders_only: bool,
     ) -> Result<Vec<ObjectInfo>, String> {
-        let mut pages = self.client
-            .list_objects_v2()
-            .bucket(bucket)
-            .delimiter("/")
-            .prefix(prefix)
-            .into_paginator()
-            .send();
         let mut objects = Vec::new();
-
-        while let Some(page) = pages.next().await {
-            let resp = page.map_err(|error| {
-                let reason = error.as_service_error().and_then(ProvideErrorMetadata::message);
-                match reason {
-                    Some(reason) => format!("Could not open {bucket}: {reason}"),
-                    None => format!("Could not open {bucket}: {error}"),
-                }
-            })?;
-            for folder in resp.common_prefixes() {
-                if let Some(name) = folder.prefix().and_then(|path| path.strip_prefix(prefix)) {
+        let mut marker = None;
+        let mut legacy = false;
+        loop {
+            let page = self.list_page(bucket, prefix, Some("/"), marker.as_deref(), legacy, None).await?;
+            for folder in &page.prefixes {
+                if let Some(name) = folder.prefix().and_then(|path| path.strip_prefix(prefix)).filter(|name| !name.is_empty()) {
                     objects.push(ObjectInfo {
-                        key: name.to_string(),
-                        size: 0,
-                        last_modified: String::new(),
-                        e_tag: String::new(),
-                        storage_class: String::new(),
-                        is_folder: true,
+                        key: name.to_string(), size: 0, last_modified: String::new(),
+                        e_tag: String::new(), storage_class: String::new(), is_folder: true,
                     });
                 }
             }
-
-            if folders_only {
-                continue;
-            }
-
-            // Add files
-            for obj in resp.contents() {
-                let key = obj.key().unwrap_or_default();
-
-                // Skip the directory object itself if it exists
-                if key == prefix {
-                    continue;
+            if !folders_only {
+                for obj in &page.objects {
+                    let key = obj.key().unwrap_or_default();
+                    if key == prefix { continue; }
+                    let name = key.rsplit('/').next().unwrap_or(key).to_string();
+                    let date = obj.last_modified().map(|d| format!("{}", d.secs() * 1000)).unwrap_or_default();
+                    objects.push(ObjectInfo {
+                        key: name, size: obj.size().unwrap_or(0), last_modified: date,
+                        e_tag: obj.e_tag().unwrap_or_default().trim_matches('"').to_string(),
+                        storage_class: obj.storage_class().map(|s| s.as_str().to_string()).unwrap_or_else(|| "STANDARD".to_string()),
+                        is_folder: false,
+                    });
                 }
-
-                // Get just the filename
-                let name = if let Some(last) = key.split('/').last() {
-                    last.to_string()
-                } else {
-                    key.to_string()
-                };
-
-                // Format date properly
-                let date = obj.last_modified()
-                    .map(|d| {
-                        let secs = d.secs();
-                        format!("{}", secs * 1000)
-                    })
-                    .unwrap_or_default();
-
-                objects.push(ObjectInfo {
-                    key: name,
-                    size: obj.size().unwrap_or(0),
-                    last_modified: date,
-                    e_tag: obj.e_tag().unwrap_or_default().trim_matches('"').to_string(),
-                    storage_class: obj.storage_class().map(|s| s.as_str().to_string()).unwrap_or_else(|| "STANDARD".to_string()),
-                    is_folder: false,
-                });
             }
+            legacy = page.legacy;
+            marker = page.next;
+            if marker.is_none() { break; }
         }
 
         // Sort: folders first, then alphabetically
@@ -393,24 +425,29 @@ impl StorageClient for AwsStorage {
     }
 
     async fn delete_objects(&self, bucket: &str, keys: Vec<String>) -> Result<(), String> {
-        let mut delete = aws_sdk_s3::types::Delete::builder();
-        for key in keys {
-            delete = delete.objects(
-                aws_sdk_s3::types::ObjectIdentifier::builder()
-                    .key(key)
-                    .build()
-                    .map_err(|e| e.to_string())?,
-            );
+        for chunk in keys.chunks(1000) {
+            let mut delete = aws_sdk_s3::types::Delete::builder();
+            for key in chunk {
+                delete = delete.objects(aws_sdk_s3::types::ObjectIdentifier::builder()
+                    .key(key).build().map_err(|e| e.to_string())?);
+            }
+            let result = self.client.delete_objects().bucket(bucket)
+                .delete(delete.build().map_err(|e| e.to_string())?).send().await;
+            match result {
+                Ok(response) => {
+                    if let Some(error) = response.errors().first() {
+                        return Err(format!("Could not delete {}: {}", error.key().unwrap_or("object"), error.message().unwrap_or("Storage service rejected deletion")));
+                    }
+                }
+                Err(e) if self.compatible_service.is_some() && (matches!(e.as_service_error().and_then(ProvideErrorMetadata::code), Some("NotImplemented" | "NotSupported" | "MethodNotAllowed")) || e.raw_response().is_some_and(|r| matches!(r.status().as_u16(), 405 | 501))) => {
+                    for key in chunk {
+                        self.client.delete_object().bucket(bucket).key(key).send().await
+                            .map_err(|e| upload_error("Failed to delete object", e))?;
+                    }
+                }
+                Err(e) => return Err(upload_error("Failed to delete objects", e)),
+            }
         }
-
-        self.client
-            .delete_objects()
-            .bucket(bucket)
-            .delete(delete.build().map_err(|e| e.to_string())?)
-            .send()
-            .await
-            .map_err(|e| format!("Failed to delete objects: {}", e))?;
-
         Ok(())
     }
 
@@ -449,18 +486,21 @@ impl StorageClient for AwsStorage {
         if size > MAX_SINGLE_COPY_SIZE {
             self.copy_large_file(bucket, source_key, dest_key, &source, size, etag).await?;
         } else {
-            let copied = self.client
+            let request = self.client
                 .copy_object()
                 .bucket(bucket)
                 .copy_source(copy_source(bucket, source_key))
                 .copy_source_if_match(etag)
-                .if_none_match("*")
                 .key(dest_key)
                 .set_storage_class(source.storage_class().cloned())
-                .set_website_redirect_location(source.website_redirect_location().map(str::to_owned))
-                .send()
-                .await
-                .map_err(copy_error)?;
+                .set_website_redirect_location(source.website_redirect_location().map(str::to_owned));
+            let copied = if self.compatible_service.as_deref() == Some("r2") {
+                request.customize().mutate_request(|request| {
+                    request.headers_mut().insert("cf-copy-destination-if-none-match", "*");
+                }).send().await
+            } else {
+                request.if_none_match("*").send().await
+            }.map_err(copy_error)?;
             copied.copy_object_result()
                 .and_then(|result| result.e_tag())
                 .ok_or("S3 did not confirm the copied file.")?;
@@ -495,36 +535,14 @@ impl StorageClient for AwsStorage {
 
     async fn list_objects_recursive(&self, bucket: &str, prefix: &str) -> Result<Vec<String>, String> {
         let mut keys = Vec::new();
-        let mut continuation_token: Option<String> = None;
-
+        let mut marker = None;
+        let mut legacy = false;
         loop {
-            let mut builder = self.client
-                .list_objects_v2()
-                .bucket(bucket)
-                .prefix(prefix);
-
-            if let Some(token) = &continuation_token {
-                builder = builder.continuation_token(token);
-            }
-
-            let resp = builder
-                .send()
-                .await
-                .map_err(|e| format!("Failed to list objects: {}", e))?;
-
-            for obj in resp.contents() {
-                if let Some(k) = obj.key() {
-                    if !k.ends_with('/') {
-                        keys.push(k.to_string());
-                    }
-                }
-            }
-
-            if resp.is_truncated().unwrap_or(false) {
-                continuation_token = resp.next_continuation_token().map(|t| t.to_string());
-            } else {
-                break;
-            }
+            let page = self.list_page(bucket, prefix, None, marker.as_deref(), legacy, None).await?;
+            keys.extend(page.objects.iter().filter_map(Object::key).filter(|key| !key.ends_with('/')).map(str::to_owned));
+            legacy = page.legacy;
+            marker = page.next;
+            if marker.is_none() { break; }
         }
 
         Ok(keys)
@@ -589,4 +607,38 @@ mod tests {
         assert_eq!(buckets.len(), 1);
         assert_eq!(buckets[0].name, "private-bucket");
     }
+    #[tokio::test]
+    #[ignore = "requires a local MinIO server"]
+    async fn minio_compatible_storage_operations() {
+        use crate::commands::client::create_aws_client;
+        let endpoint = std::env::var("FUSION_MINIO_ENDPOINT").unwrap();
+        let client = create_aws_client("integration-user", "integration-password", &Some("us-east-1".into()), &Some(endpoint), true, true, None).await.unwrap();
+        let bucket = format!("test-{}", uuid::Uuid::new_v4().simple());
+        client.create_bucket().bucket(&bucket).send().await.unwrap();
+        let discovery = AwsStorage::new_compatible(client.clone(), None, "minio");
+        assert!(discovery.list_buckets().await.unwrap().iter().any(|b| b.name == bucket));
+        let storage = AwsStorage::new_compatible(client, Some(bucket.clone()), "minio");
+        storage.test_connection().await.unwrap();
+        storage.put_object(&bucket, "folder/a + #.txt", b"hello".to_vec()).await.unwrap();
+        assert!(storage.list_objects(&bucket, "", true).await.unwrap().iter().any(|o| o.key == "folder/"));
+        let legacy = storage.list_page(&bucket, "", Some("/"), None, true, None).await.unwrap();
+        assert!(legacy.prefixes.iter().any(|prefix| prefix.prefix() == Some("folder/")));
+        assert_eq!(storage.get_object_bytes(&bucket, "folder/a + #.txt", Some(5)).await.unwrap(), b"hello");
+        let signed = storage.generate_presigned_url(&bucket, "folder/a + #.txt", 60).await.unwrap();
+        let response = reqwest::get(signed).await.unwrap();
+        assert!(response.status().is_success(), "Signed request returned {}", response.status());
+        assert_eq!(response.bytes().await.unwrap().as_ref(), b"hello");
+        storage.move_file(&bucket, "folder/a + #.txt", "folder/renamed.txt").await.unwrap();
+        assert_eq!(storage.list_objects_recursive(&bucket, "").await.unwrap(), vec!["folder/renamed.txt"]);
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let large_size = 64 * 1024 * 1024 + 1;
+        file.as_file().set_len(large_size).unwrap();
+        storage.upload_file(&bucket, "large.bin", file.path().to_str().unwrap()).await.unwrap();
+        let large = storage.get_object_bytes(&bucket, "large.bin", Some(large_size as usize)).await.unwrap();
+        assert_eq!(large.len() as u64, large_size);
+        storage.delete_objects(&bucket, vec!["large.bin".into()]).await.unwrap();
+        storage.delete_objects(&bucket, vec!["folder/renamed.txt".into()]).await.unwrap();
+        assert!(storage.list_objects(&bucket, "", false).await.unwrap().is_empty());
+    }
+
 }

@@ -204,7 +204,7 @@ export function CallbackSettingsDialog({ open, onOpenChange }: CallbackSettingsD
             <div className="flex items-center justify-between">
               <div>
                 <Label className="font-medium">Parameter Mappings</Label>
-                <p className="text-sm text-gray-500">Map S3 object properties to API parameters</p>
+                <p className="text-sm text-gray-500">Map storage object properties to API parameters</p>
               </div>
               <Button
                 type="button"
@@ -234,7 +234,7 @@ export function CallbackSettingsDialog({ open, onOpenChange }: CallbackSettingsD
                       disabled={!localConfig.enabled}
                     >
                       <SelectTrigger>
-                        <SelectValue placeholder="Select S3 property" />
+                        <SelectValue placeholder="Select object property" />
                       </SelectTrigger>
                       <SelectContent>
                         {AVAILABLE_PROPERTIES.map(prop => (
@@ -245,7 +245,7 @@ export function CallbackSettingsDialog({ open, onOpenChange }: CallbackSettingsD
                       </SelectContent>
                     </Select>
                     <Input
-                      placeholder="Custom value (optional - overrides S3 property)"
+                      placeholder="Custom value (optional - overrides object property)"
                       value={mapping.custom_value || ''}
                       onChange={(e) => updateParameterMapping(index, 'custom_value', e.target.value)}
                       disabled={!localConfig.enabled}
@@ -272,7 +272,7 @@ export function CallbackSettingsDialog({ open, onOpenChange }: CallbackSettingsD
             <div className="mt-4 p-3 bg-blue-50 rounded-lg">
               <h4 className="text-sm font-medium text-blue-900 mb-2 flex items-center gap-2">
                 <AlertCircle className="w-4 h-4" />
-                Available S3 Properties
+                Available Object Properties
               </h4>
               <div className="grid grid-cols-2 gap-2 text-xs text-blue-800">
                 {Object.entries(S3_PROPERTY_LABELS).map(([key, label]) => (

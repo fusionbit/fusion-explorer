@@ -6,6 +6,7 @@ import {
   ContextMenuTrigger,
   ContextMenuSeparator,
 } from "../ui/context-menu";
+import { useCredentialStore } from "../../store/credentialStore";
 import { useExplorerStore, S3Object } from "../../store/explorerStore";
 import { invoke } from "@tauri-apps/api/core";
 import { save, confirm } from "@tauri-apps/plugin-dialog";
@@ -21,6 +22,7 @@ interface ObjectContextMenuProps {
 
 export function ObjectContextMenu({ children, object, onRefresh }: ObjectContextMenuProps) {
   const { selectedBucket, currentPrefix, setIsLoading, setError, toggleObjectSelection, selectedObjects } = useExplorerStore();
+  const isAws = useCredentialStore(state => state.credentials?.provider === "aws" && !state.credentials.endpoint_url);
   const [isRenameOpen, setIsRenameOpen] = useState(false);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
@@ -127,10 +129,10 @@ export function ObjectContextMenu({ children, object, onRefresh }: ObjectContext
                 <Copy className="mr-2 h-4 w-4" />
                 <span>Copy Key</span>
               </ContextMenuItem>
-              <ContextMenuItem onClick={copyARN}>
+              {isAws && <ContextMenuItem onClick={copyARN}>
                 <LinkIcon className="mr-2 h-4 w-4" />
                 <span>Copy ARN</span>
-              </ContextMenuItem>
+              </ContextMenuItem>}
             </>
           )}
 

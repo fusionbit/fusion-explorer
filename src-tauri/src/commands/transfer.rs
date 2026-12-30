@@ -99,9 +99,8 @@ pub async fn upload_file(
         content_type,
     };
 
-    let region_str = region.unwrap_or_else(|| "us-east-1".to_string());
-
-    let result = execute_upload_callback(&app, &callback_config, &object_info, &region_str).await;
+    let _ = region;
+    let result = execute_upload_callback(&app, &callback_config, &object_info, client.as_ref()).await;
 
     Ok(result)
 }

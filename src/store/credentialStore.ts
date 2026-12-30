@@ -1,4 +1,5 @@
 import { setThumbnailSession } from "../lib/thumbnail";
+import type { ProviderId, S3ProviderId } from "../lib/providers";
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { useExplorerStore } from './explorerStore';
@@ -18,11 +19,30 @@ export interface GcpCredentials {
   service_account_json: string;
 }
 
-export type CloudCredentials = AwsCredentials | GcpCredentials;
+export interface S3CompatibleCredentials extends Omit<AwsCredentials, 'provider'> {
+  provider: 's3_compatible';
+  service: S3ProviderId;
+  endpoint_url: string;
+  path_style: boolean;
+  session_token?: string | null;
+}
+
+export interface AzureCredentials {
+  provider: 'azure';
+  account_name: string;
+  account_key: string;
+  bucket_name?: string | null;
+}
+
+export type CloudCredentials = AwsCredentials | GcpCredentials | S3CompatibleCredentials | AzureCredentials;
+
+export function getProfileProvider(credentials: CloudCredentials): ProviderId {
+  return credentials.provider === 's3_compatible' ? credentials.service : credentials.provider;
+}
 
 export interface ProfileSummary {
   name: string;
-  provider: 'aws' | 'gcp';
+  provider: ProviderId;
 }
 
 interface CredentialState {
@@ -81,7 +101,7 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
       const explorer = useExplorerStore.getState();
       explorer.resetSession();
       setThumbnailSession(session);
-      if (credentials.provider === 'aws' && credentials.bucket_name) {
+      if ('bucket_name' in credentials && credentials.bucket_name) {
         explorer.setSelectedBucket(credentials.bucket_name);
       }
       set({
@@ -104,11 +124,12 @@ export const useCredentialStore = create<CredentialState>((set, get) => ({
     try {
       await invoke('save_credentials', { profile, credentials });
       const currentProfiles = get().profiles;
-      if (!currentProfiles.find(p => p.name === profile)) {
-        const newProfiles = [...currentProfiles, { name: profile, provider: credentials.provider }];
-        saveStoredProfiles(newProfiles);
-        set({ profiles: newProfiles });
-      }
+      const summary = { name: profile, provider: getProfileProvider(credentials) };
+      const newProfiles = currentProfiles.some(p => p.name === profile)
+        ? currentProfiles.map(p => p.name === profile ? summary : p)
+        : [...currentProfiles, summary];
+      saveStoredProfiles(newProfiles);
+      set({ profiles: newProfiles });
 
       await get().setActiveProfile(profile);
     } catch (error) {

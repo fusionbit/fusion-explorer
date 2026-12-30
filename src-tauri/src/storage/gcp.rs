@@ -205,6 +205,10 @@ fn encode_uri(path: &str) -> String {
 
 #[async_trait]
 impl StorageClient for GcpStorage {
+    async fn object_url(&self, bucket: &str, key: &str) -> Result<String, String> {
+        Ok(format!("https://storage.googleapis.com/{}/{}", encode_uri(bucket), encode_uri(key)))
+    }
+
     async fn list_buckets(&self) -> Result<Vec<BucketInfo>, String> {
         let url = format!("https://storage.googleapis.com/storage/v1/b?project={}", self.project_id);
         
